@@ -10,7 +10,16 @@ description: "Task list for 003-interop-proof"
 
 **Stand (Branch `003-interop-proof`)**: Phasen 1–3 umgesetzt. Der CI-Job
 `interop-i2p` läuft auf jedem PR gegen `001-unified-i2p-connectivity` /
-`003-interop-proof` und gegen `main` / `develop`.
+`003-interop-proof` und gegen `main` / `develop` — und ist grün: beide
+echten i2pd antworten mit `HELLO REPLY RESULT=OK`, der msg→ack-Nachweis
+liegt bei 50–60 ms (SLA 10 s).
+
+Der erste Lauf gegen echtes i2pd hat vier echte Protokoll-Divergenzen
+aufgedeckt (Beleg: i2pd 2.59.0, `libi2pd_client/SAM.h` und `SAM.cpp`):
+`DEST REPLY` ohne `RESULT=`, `SESSION STATUS` mit `DESTINATION=` statt `DEST=`,
+HELLO-Pflicht auf **jedem** SAM-Socket und die privaten Keys in
+`SESSION STATUS DESTINATION`. Alle vier sind in `packages/shared-i2p` behoben
+und durch Regressionstests abgesichert (`test/sam-protocol-parity.test.ts`).
 
 ## Phase 1: Fundament (Skript)
 
@@ -35,6 +44,6 @@ description: "Task list for 003-interop-proof"
 
 ## Follow-up (nicht in diesem Branch)
 
-- [ ] Branch-Protection: `interop-i2p` als required check setzen, damit ein roter Job den Merge blockiert (SC-001)
+- [x] Branch-Protection: `Interop Proof (i2pd + shared-i2p)` als required check auf `001-unified-i2p-connectivity` gesetzt — ein roter Job blockiert den Merge (SC-001)
 - [ ] Gerätetest Android ↔ Windows ausführen und `docs/interop-checklist.md` signieren (US2)
 - [ ] T050 (I2CP-Löschung) — gehört zum parallelen Umbau auf `shared-i2p` und folgt, sobald dieser Job grün ist
