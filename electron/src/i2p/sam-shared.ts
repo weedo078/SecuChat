@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promises as fs } from 'node:fs';
 import * as net from 'node:net';
 import { app } from 'electron';
 import type {
@@ -9,6 +8,8 @@ import type {
   SamClientStatus
 } from '@secuchat/shared-i2p';
 import type { createLineTransport } from '@secuchat/shared-i2p';
+import { loadSamIdentity, saveSamIdentity } from './sam-identity';
+
 import type { createNodeAdapter } from '@secuchat/shared-i2p/adapters/node';
 
 /**
@@ -147,8 +148,13 @@ const AVAILABILITY_RETRY_DELAYS_MS: readonly number[] = [0, 3_000, 7_000, 15_000
 /** Warten auf den ersten `ready`-Status nach start(). */
 const START_READY_TIMEOUT_MS = 60_000;
 
-/** SAM-Identität (priv destination, base64) im userData-Ordner. */
-const IDENTITY_FILE = 'sam_identity.b64';
+/**
+ * SAM-Identität im userData-Ordner — priv UND oeffentlich (siehe
+ * sam-identity.ts). Nur der private Key war zu wenig: i2pd antwortet auf
+ * SESSION CREATE mit dem privaten Key, und ohne den oeffentlichen kann
+ * der Client die Destination nicht bestimmen ('SESSION STATUS without
+ * public destination') — die Session fiel dann dauerhaft ab.
+ */
 
 interface BufferedEvent {
   name: string;
@@ -244,14 +250,15 @@ export class SamSharedPlugin {
 
     const mod = await loadSharedModule();
     const nodeMod = await loadSharedNodeModule();
-    const identityPrivB64 = await this.loadIdentity();
+    const identity = await loadSamIdentity(app.getPath('userData'));
 
     const client = new mod.SamClient({
       transport: mod.createLineTransport({
         socketFactory: nodeMod.createNodeAdapter({ host, port }),
       }),
       sessionId: nickname,
-      destPrivB64: identityPrivB64 ?? undefined,
+      destPrivB64: identity?.privB64,
+      destPubB64: identity?.pubB64,
       onEvent: (event) => this.onClientEvent(event),
       log: (level, msg) => {
         const line = `[SamShared] ${msg}`;
@@ -404,9 +411,13 @@ export class SamSharedPlugin {
         this.emitOrBuffer('i2pStatus', { connected: true, b32Address: event.b32 });
         break;
       case 'destination-generated':
-        // Frische Identität — persistieren, damit der b32 über Neustarts
-        // stabil bleibt (Nur-erster-Gewinnt, Parität zum Legacy-Store).
-        void this.saveIdentity(event.privB64).catch((error) => {
+        // Frische Identitaet — BEIDE Haelften persistieren, damit der b32
+        // ueber Neustarts stabil bleibt und der Restore die oeffentliche
+        // Destination kennt (sonst bricht die Session ab).
+        void saveSamIdentity(app.getPath('userData'), {
+          privB64: event.privB64,
+          pubB64: event.destB64,
+        }).catch((error) => {
           console.error('[SamShared] identity persist failed:', error);
         });
         break;
@@ -505,29 +516,9 @@ export class SamSharedPlugin {
     }
   }
 
-  // ─── Identität (SAM-Format, userData/sam_identity.b64) ────────────────
-
-  private identityPath(): string {
-    return join(app.getPath('userData'), IDENTITY_FILE);
-  }
-
-  private async loadIdentity(): Promise<string | null> {
-    try {
-      const raw = (await fs.readFile(this.identityPath(), 'utf8')).trim();
-      return raw.length > 0 ? raw : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async saveIdentity(privB64: string): Promise<void> {
-    // Nur schreiben, wenn noch keine Identität existiert — das erste
-    // destination-generated gewinnt (Parität zum Legacy-Store).
-    const existing = await this.loadIdentity();
-    if (existing) return;
-    await fs.writeFile(this.identityPath(), privB64, 'utf8');
-    console.log('[SamShared] SAM-Identität persistiert (b32 folgt mit ready).');
-  }
+  // ─── Identität (SAM-Format, userData/sam_identity*.b64) ────────────────
+// Die Persistenz liegt in sam-identity.ts (testbar, siehe dort die
+// Begruendung, warum der oeffentliche Schluessel Pflicht ist).
 
   // ─── Ring-Buffer (identische Semantik wie I2PPlugin) ─────────────────
 

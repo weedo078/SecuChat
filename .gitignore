@@ -28,6 +28,7 @@ npm-debug.log*
 plan/
 # Local temp/scratch space (verify scripts, debug logs)
 .tmp/
+.mcode/
 # Editor
 .vscode/
 .idea/

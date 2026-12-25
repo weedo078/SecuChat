@@ -99,6 +99,7 @@ nur TCP-Sonden.
 
 1. **Given** ein Router lauscht auf 127.0.0.1:7656, **When** SecuChat startet, **Then** meldet die App eine aktive SAM-Verbindung mit b32-Adresse.
 2. **Given** der Electron-Main-Prozess laedt den shared-i2p-Client, **Then** bezieht er den Node-Adapter aus dem Subpath-Export `adapters/node-adapter.js` — der Index `index.js` exportiert ihn bewusst nicht (er bleibt plattformneutral, damit kein `node:net` in den Web-Bundle wandert).
+3. **Given** eine frisch generierte SAM-Destination, **When** SecuChat sie persistiert, **Then** speichert sie **beide** Key-Haelften (privat in `sam_identity.b64`, oeffentlich in `sam_identity.pub.b64`); beim naechsten Start wird dieselbe b32-Adresse wiederhergestellt, ohne den Fehler `SESSION STATUS without public destination`.
 
 ---
 
@@ -119,6 +120,7 @@ nur TCP-Sonden.
 - **FR-013**: Das lokale Build-Skript `build.ps1` setzt **keine dauerhafte, repo-weite** Defender-Ausnahme mehr, sondern nur eine schmale (nur der Router-Ordner), temporäre (wird im `finally` wieder entfernt) und opt-in (Schalter `-AllowDefenderExclusion`) Exclusion. Der Router-Download läuft über `electron/scripts/fetch-i2pd.mjs`.
 - **FR-014**: Der Electron-Main-Prozess lädt den Node-Adapter aus dem **Subpath-Export** `shared-i2p/adapters/node-adapter.js`, nicht aus `index.js` — der Index exportiert ihn bewusst nicht (plattformneutral, kein `node:net` im Web-Bundle). Fehlt der Adapter, wirft der Ladeweg eine **klare Fehlermeldung** statt `TypeError: createNodeAdapter is not a function`.
 - **FR-015**: Der Typ des geladenen Moduls wird nicht mehr per `as unknown as` weggecastet: die Laufzeit prüft die erwarteten Exporte (`SamClient`, `createLineTransport`, `createNodeAdapter`) und meldet fehlende Funktionen mit Pfad und Build-Hinweis.
+- **FR-016**: Die Desktop-App persistiert die SAM-Identitaet mit **beiden** Key-Haelften: privater Destination-Key (`sam_identity.b64`) und oeffentlicher Destination-Key (`sam_identity.pub.b64`). Fehlt eine der beiden Haelften (Alt-Installation), wird die Identitaet verworfen und eine neue Destination erzeugt — ein Restore mit nur dem privaten Key laesst die Session abbrechen (`SESSION STATUS without public destination`, Endlosschleife ready -> reconnecting -> ready).
 
 
 
@@ -130,6 +132,7 @@ nur TCP-Sonden.
 - **SC-004**: Die Router-Integrität ist prüfbar: der Build bricht ab, wenn die SHA512-Summe des Router-Archivs nicht mit `SHA512SUMS` des Upstream-Releases übereinstimmt.
 - **SC-005**: Die bestehende Testsuite (Electron + shared-i2p + App) bleibt grün; neue Unit-Tests decken die Router-Erkennung ab.
 - **SC-006**: Gegen einen laufenden Router steht eine SAM-Verbindung mit b32-Adresse (Live-Handshake nachgewiesen), und im Router-Log erscheinen echte SAM-Sitzungen.
+- **SC-007**: Nach einem App-Neustart stellt SecuChat die SAM-Session mit derselben b32-Adresse wieder her (Identitaet vollstaendig persistiert) — im Log steht kein `SESSION STATUS without public destination`.
 
 
 ## Out of Scope

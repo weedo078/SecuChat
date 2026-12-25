@@ -44,6 +44,10 @@
 - [x] T022 [US5] `electron/src/i2p/sam-shared.ts` — Node-Adapter aus dem Subpath-Export `adapters/node-adapter.js` laden statt aus `index.js`; Laufzeitprüfung der erwarteten Exporte mit klarer Fehlermeldung (FR-014, FR-015)
 - [x] T023 [US5] Regressionstest `electron/src/i2p/sam-shared.test.ts` — Subpath-Export + SAM-Handshake über echtes TCP mit minimalem SAM-Server
 - [x] T024 [US5] Live-Nachweis gegen den laufenden i2pd (Handshake mit b32-Adresse) — der Router im Protokoll: `SAM-Handshake` statt reiner TCP-Sonden
+- [x] T025 [P] [US5] `electron/src/i2p/sam-identity.ts` — Persistenz der SAM-Identitaet mit BEIDEN Haelften (`sam_identity.b64` + `sam_identity.pub.b64`); unvollstaendiger Altbestand wird verworfen (FR-016)
+- [x] T026 [US5] `electron/src/i2p/sam-shared.ts` — `destPrivB64` **und** `destPubB64` an den shared-i2p-Client uebergeben; `destination-generated` persistiert beide Haelften (FR-016)
+- [x] T027 [US5] Regressionstests `electron/src/i2p/sam-identity.test.ts` + `sam-shared.test.ts` — beide Haelften persistiert, Restore mit unvollstaendiger Datei verworfen
+- [x] T028 [US5] Live-Nachweis: Restore mit gespeicherter Identitaet gegen den laufenden i2pd — Session bleibt stabil, kein `SESSION STATUS without public destination`
 
 
 ## Phase 4 — Doku & Nachweis

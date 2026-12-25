@@ -51,3 +51,11 @@ Bleibt: SmartScreen meldet weiterhin "Unbekannter Herausgeber", solange kein Zer
 | i2pd-Binary gilt bei Defender als PUA/HackTool | i2pd ist ein etabliertes Projekt; Binary selbst ist nicht von uns signiert. Maßnahme: Router läuft nur als Kind-Prozess der App, ohne Admin, ohne Dienst — kein zusätzliches Verhaltensmuster. |
 | Erster Router-Start dauert länger als 60 s (NetDB-Reseed) | Der SAM-Port antwortet auch vor vollständiger Tunnel-Integration; die App zeigt "Router startet" und wartet auf Tunnel (Spec 005 Health-UI). |
 | Download beim Build schlägt fehl | Klare Fehlermeldung mit manuellem Befehl; `--force` für Neuversuch. |
+
+## Entscheidung 5 — SAM-Identität: beide Key-Hälften persistieren
+
+**Befund aus der Live-Diagnose**: i2pd beantwortet `SESSION CREATE` mit `DESTINATION=<PRIVATE Keys>` (i2pd `libi2pd_client/SAM.cpp:516`) — der **öffentliche** Schluessel kommt ausschliesslich aus `DEST GENERATE`. Die Desktop-App persistierte bisher nur den privaten Key (`sam_identity.b64`). Beim Restore blieb damit `dest` leer, und `packages/shared-i2p/src/sam/session.ts:225-228` warf `SESSION STATUS without public destination`: die Session fiel in einer Endlosschleife ab (ready -> reconnecting -> ready), der Aufrufer meldete `I2P session start timed out (SAM)`.
+
+**Entscheidung**: Die Identitaet wird mit **beiden** Haelften persistiert — `sam_identity.b64` (privat) und `sam_identity.pub.b64` (oeffentlich, aus `destination-generated`/`destB64`). `loadSamIdentity()` liefert nur dann eine Identitaet, wenn beide Dateien vorhanden sind; ein unvollstaendiger Altbestand (nur privat) wird verworfen, damit eine frische Destination erzeugt wird. Ein Restore mit nur dem privaten Key waere namlich nachweislich unbrauchbar (s.o.) — die alte b32-Adresse konnte ohnehin nie genutzt werden.
+
+**Ohne neue Abhaengigkeit** (Art. VII): die Persistenz liegt in einem eigenen Modul `electron/src/i2p/sam-identity.ts` (testbar ohne Electron-Runtime) und reicht `destPrivB64` **und** `destPubB64` an den bestehenden `SamClient` (`packages/shared-i2p/src/client.ts:129-130`) — der Wire-Code in `packages/shared-i2p` bleibt unangetastet (Art. II).
