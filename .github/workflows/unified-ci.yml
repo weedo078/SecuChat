@@ -193,10 +193,28 @@ jobs:
         # Handshake wiederholen. Der erste Fehlschlag wird nicht
         # verschluckt; massgeblich ist das Ergebnis des zweiten Versuchs.
         run: |
+          # Die Router-Logs werden im fehlgeschlagenen Step ausgegeben —
+          # sonst stehen sie nur im nachgelagerten Diagnose-Step und der
+          # eigentliche Fehler ist dort nicht mehr zu sehen.
+          dump_router_logs() {
+            for name in a b; do
+              log="$HOME/i2pd-$name.log"
+              # "Handshake read error" stammt aus den Port-Sonden des
+              # Boot-Skripts und wuerde die eigentliche Diagnose verdecken.
+              echo "=== i2pd-$name.log (Anfang) ==="
+              grep -v "Handshake read error" "$log" 2>/dev/null | head -n 30 || true
+              echo "=== i2pd-$name.log (Ende) ==="
+              grep -v "Handshake read error" "$log" 2>/dev/null | tail -n 30 || true
+            done
+          }
           if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then
             echo "::warning::SAM-Handshake fehlgeschlagen — Router neu starten und erneut versuchen"
+            dump_router_logs
             bash ../../scripts/ci/i2pd-ci.sh restart
-            npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90
+            if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then
+              dump_router_logs
+              exit 1
+            fi
           fi
 
       - name: Interop — msg → ack über zwei Adapter (Mock-Router, localhost)
