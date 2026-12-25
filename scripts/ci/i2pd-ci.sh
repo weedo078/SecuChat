@@ -37,6 +37,20 @@
 #   3. Sollte ein Port trotzdem ausbleiben, werden beide Router einmal neu
 #      gestartet — der Gate-Job soll nicht am ersten Versuch scheitern.
 #
+#   4. Die SAM-Bridge laeuft in i2pd 2.59.0 in einem eigenen Thread
+#      (SAMBridge erbt von RunnableService, libi2pd/util.h:176-201 — eigener
+#      io_context + eigener std::thread). Mit der Voreinstellung
+#      "sam.singlethread=true" wird die Destination DORT erzeugt
+#      (libi2pd_client/SAM.cpp:1527-1529: CreateNewLocalDestination
+#      (GetIOService (), keys, true, &params)) — inklusive Tunnel-Pool.
+#      Ohne Peers (frisches Datadir, kein Reseed) dreht die Tunnelsuche auf
+#      diesem Thread ("Can't select first hop for a tunnel", "Can't find any
+#      router, skip creating tunnel") und der SAM-Thread antwortet nicht
+#      mehr: SESSION CREATE lief in den 70-s-Timeout ("SAM request timed out
+#      after 70000ms: SESSION"). Mit "--sam.singlethread=false" laeuft die
+#      Destination im Service des Routers, der SAM-Thread bleibt frei und
+#      antwortet sofort.
+#
 # Aufruf:
 #   bash scripts/ci/i2pd-ci.sh boot      # Override + beide Router + warten
 #   bash scripts/ci/i2pd-ci.sh restart   # Router stoppen, neu starten, warten
@@ -103,7 +117,10 @@ boot_router() {
   # --reseed.file=<Pfad, den es nicht gibt> : siehe Kopfkommentar. Ohne
   # diese Sperre haengt der Reseed in langen HTTPS-Timeouts und die
   # SAM-Bridge startet nicht.
-  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
+  # --sam.singlethread=false : siehe Kopfkommentar. Mit der Voreinstellung
+  # blockiert die Tunnelsuche ohne Peers den SAM-Thread — SESSION CREATE
+  # antwortet dann nie.
+  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --sam.singlethread=false --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
   pid=$!
   echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
   sleep 3
