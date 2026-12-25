@@ -346,6 +346,10 @@ async function runReal() {
   if (PHASE !== 'interop') {
     // Null-Hop: der echte Router legt die Session ohne I2P-Netz an und
     // antwortet mit SESSION STATUS RESULT=OK (Spec 003: nur localhost).
+    const opts = Object.entries(ZERO_HOP_SESSION_OPTIONS)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' ');
+    log('main', `Session-Optionen (Null-Hop): ${opts}`);
     await sessionCheck('real', factoryA, factoryB, 'real-ha', 'real-hb', ZERO_HOP_SESSION_OPTIONS);
   }
   if (PHASE !== 'handshake') {

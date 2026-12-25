@@ -207,7 +207,9 @@ jobs:
               # "Handshake read error" stammt aus den Port-Sonden des
               # Boot-Skripts und wuerde die eigentliche Diagnose verdecken.
               echo "=== i2pd-$name.log (SAM/Clients/Destination) ==="
-              grep -E "SAM:|Clients:|Destination:|LeaseSet" "$log" 2>/dev/null | tail -n 60 || true
+              grep -E "SAM:|Clients:|Destination:|LeaseSet|Tunnels:" "$log" 2>/dev/null | tail -n 80 || true
+              echo "=== i2pd-$name.log (Session/Tunnel-Parameter) ==="
+              grep -E "Parameters for tunnel set to|SAM: Session create|SESSION STATUS RESULT=" "$log" 2>/dev/null | tail -n 20 || true
               echo "=== i2pd-$name.log (Ende) ==="
               grep -v "Handshake read error" "$log" 2>/dev/null | tail -n 20 || true
             done
@@ -220,18 +222,21 @@ jobs:
               dump_router_logs
               exit 1
             fi
-          fi          # Beweis, dass der echte i2pd die SESSION CREATE verarbeitet hat:
-          # nur wenn er die Destination angelegt hat, kann er die Session mit
-          # RESULT=OK bestaetigen (libi2pd/Destination.cpp:1045). Die Session
-          # wird mit Null-Hop-Tunneln angelegt (inbound.length=0 /
-          # outbound.length=0) — sonst braucht i2pd Peers aus dem I2P-Netz
-          # (libi2pd/Destination.h:151) und antwortet nie (Spec 003: localhost).
+          fi          # Belege aus den Router-Logs — auch im Erfolgsfall ausgeben, damit
+          # der Nachweis (echtes i2pd antwortet mit RESULT=OK) im CI-Log
+          # nachlesbar ist. Die Session wird mit Null-Hop-Tunneln angelegt
+          # (inbound.length=0 / outbound.length=0); sonst braucht i2pd Peers
+          # aus dem I2P-Netz (libi2pd/Destination.h:151) und antwortet nie
+          # (Spec 003: localhost).
           for name in a b; do
-            if ! grep -q "Destination: Local address" "$HOME/i2pd-$name.log" 2>/dev/null; then
-              echo "::error::Router $name: keine Destination erzeugt — SESSION CREATE wurde nicht verarbeitet"
+            log="$HOME/i2pd-$name.log"
+            echo "=== Belege i2pd-$name ==="
+            grep -E "SAM: Session create|Parameters for tunnel set to|Local address|SESSION STATUS RESULT=OK|LeaseSet update at|Creating zero hops" "$log" 2>/dev/null | tail -n 25 || true
+            if ! grep -q "SESSION STATUS RESULT=OK" "$log" 2>/dev/null; then
+              echo "::error::Router $name: keine SESSION-STATUS-Antwort mit RESULT=OK im Router-Log"
               exit 1
             fi
-            echo "Router $name: Destination erzeugt (i2pd hat SESSION CREATE verarbeitet)"
+            echo "=== Router $name: SESSION STATUS RESULT=OK nachgewiesen ==="
           done
 
 
