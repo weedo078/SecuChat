@@ -188,6 +188,11 @@ jobs:
         working-directory: ./packages/shared-i2p
         # Health-Wait ≤ 90 s (FR-001); das Skript fragt SAM, bis der Router
         # mit 'HELLO REPLY RESULT=OK' antwortet.
+        # Die Session wird mit Null-Hop-Tunneln angelegt (inbound.length=0 /
+        # outbound.length=0): ohne I2P-Netz wartet i2pd sonst endlos auf
+        # Peers, bevor es SESSION STATUS RESULT=OK sendet
+        # (libi2pd/Destination.h:151, libi2pd_client/SAM.cpp:472-479).
+
         # Flake-Gegenmassnahme: haengt ein Router im Reseed, kommt der
         # SAM-Port erst spaeter hoch -> Router neu starten und den
         # Handshake wiederholen. Der erste Fehlschlag wird nicht
@@ -215,7 +220,20 @@ jobs:
               dump_router_logs
               exit 1
             fi
-          fi
+          fi          # Beweis, dass der echte i2pd die SESSION CREATE verarbeitet hat:
+          # nur wenn er die Destination angelegt hat, kann er die Session mit
+          # RESULT=OK bestaetigen (libi2pd/Destination.cpp:1045). Die Session
+          # wird mit Null-Hop-Tunneln angelegt (inbound.length=0 /
+          # outbound.length=0) — sonst braucht i2pd Peers aus dem I2P-Netz
+          # (libi2pd/Destination.h:151) und antwortet nie (Spec 003: localhost).
+          for name in a b; do
+            if ! grep -q "Destination: Local address" "$HOME/i2pd-$name.log" 2>/dev/null; then
+              echo "::error::Router $name: keine Destination erzeugt — SESSION CREATE wurde nicht verarbeitet"
+              exit 1
+            fi
+            echo "Router $name: Destination erzeugt (i2pd hat SESSION CREATE verarbeitet)"
+          done
+
 
       - name: Interop — msg → ack über zwei Adapter (Mock-Router, localhost)
         working-directory: ./packages/shared-i2p

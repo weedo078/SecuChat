@@ -18,7 +18,8 @@
  *                  spricht die zwei lokalen i2pd-Router an (T052-Aufruf aus
  *                  specs/001-unified-i2p-connectivity/quickstart.md)
  *       Zwei echte i2pd-Router mit getrenntem Datadir, SAM 7656/7657.
- *       --phase handshake beweist RESULT=OK gegen echtes i2pd (FR-001).
+ *       --phase handshake beweist RESULT=OK gegen echtes i2pd (FR-001):
+ *       SESSION CREATE antwortet mit `SESSION STATUS RESULT=OK`.
  *       --phase interop braucht einen echten I2P-Tunnel (1–10 min) und ist
  *       deshalb lokal vorbehalten (Spec 003: „Out of Scope: echtes I2P-Netz").
  *
@@ -27,6 +28,17 @@
  *   --phase handshake HELLO/SESSION-CREATE gegen den Router (RESULT=OK)
  *   --phase interop   msg → ack < --timeout Sekunden, danach mit vertauschten
  *                     Adaptern/Routern wiederholt (identisches Ergebnis)
+ *
+ * NULL-HOP-SESSION (Real-Modus):
+ *   i2pd beantwortet SESSION CREATE erst, wenn die Destination „ready“ ist
+ *   (libi2pd_client/SAM.cpp:472-479). IsReady() = LeaseSet vorhanden UND
+ *   >= 1 Outbound-Tunnel (libi2pd/Destination.h:151) — beides braucht im
+ *   Normalfall Peers aus dem I2P-Netz. Mit `inbound.length=0` /
+ *   `outbound.length=0` erzeugt i2pd Null-Hop-Tunnel ohne NetDB
+ *   (libi2pd/TunnelPool.cpp:669, libi2pd/Tunnel.cpp:1024-1040) — damit
+ *   antwortet der echte Router hermetisch mit RESULT=OK (Spec 003: „nur
+ *   localhost“). Der msg→ack-Nachweis bleibt im Mock-Modus (echte TCP-
+ *   Sockets zwischen zwei Implementierungen).
  *
  * AUFRUF
  *   npx tsx scripts/interop-e2e.mjs --mode mock --phase all
@@ -121,6 +133,16 @@ const PAYLOAD = [
 ].join('\n');
 
 /**
+ * Null-Hop-Optionen fuer den Real-Modus: der echte i2pd-Router soll die
+ * Session ohne I2P-Netz anlegen (Zero-Hops-Tunnel statt NetDB-Peers).
+ * Nur der Nachweis benutzt das — die Apps bleiben bei Real-Tunnels.
+ */
+const ZERO_HOP_SESSION_OPTIONS = {
+  'inbound.length': '0',
+  'outbound.length': '0'
+};
+
+/**
  * Low-Level-HELLO-Probe: schreibt `HELLO VERSION MIN=3.0 MAX=3.1` auf einen
  * frischen Socket und liefert die rohe Antwortzeile. Belegt wörtlich, dass der
  * Router `RESULT=OK` antwortet (FR-001 / US1 Szenario 1).
@@ -177,11 +199,12 @@ async function waitForSamReady(socketFactory, label, timeoutMs) {
   }
 }
 
-function makeClient(tag, socketFactory, sessionId, events) {
+function makeClient(tag, socketFactory, sessionId, events, sessionOptions) {
   const transport = createLineTransport({ socketFactory });
   return new SamClient({
     transport,
     sessionId,
+    ...(sessionOptions ? { sessionOptions } : {}),
     onEvent: (event) => {
       events.push(event);
       if (event.kind === 'status') log(tag, `status → ${event.status}`);
@@ -214,7 +237,7 @@ function waitForStatus(client, status, timeoutMs) {
  * US1 Szenario 1: beide Sessions erreichen `RESULT=OK`
  * (HELLO REPLY + SESSION STATUS) — wörtlich aus dem Router-Protokoll.
  */
-async function sessionCheck(label, factoryA, factoryB, sessionA, sessionB) {
+async function sessionCheck(label, factoryA, factoryB, sessionA, sessionB, sessionOptions) {
   const helloA = await waitForSamReady(factoryA(), `${label}/A`, READY_TIMEOUT_MS);
   check(`${label}: A HELLO REPLY`, /RESULT=OK/.test(helloA), helloA);
   const helloB = await waitForSamReady(factoryB(), `${label}/B`, READY_TIMEOUT_MS);
@@ -222,8 +245,8 @@ async function sessionCheck(label, factoryA, factoryB, sessionA, sessionB) {
 
   const eventsA = [];
   const eventsB = [];
-  const clientA = makeClient('A', factoryA(), sessionA, eventsA);
-  const clientB = makeClient('B', factoryB(), sessionB, eventsB);
+  const clientA = makeClient('A', factoryA(), sessionA, eventsA, sessionOptions);
+  const clientB = makeClient('B', factoryB(), sessionB, eventsB, sessionOptions);
   try {
     await clientA.start();
     await clientB.start();
@@ -275,10 +298,17 @@ async function interopRound(label, factoryA, factoryB, sessionA, sessionB) {
     });
 
     const msgSeen = eventsB.some((e) => e.kind === 'message' && e.envelope.id === msgId);
+    const detail =
+      `message bei B=${msgSeen}, ack bei A=${acked}, elapsed=${elapsed} ms (SLA ${SLA_MS} ms)` +
+      (MODE === 'real' && !(msgSeen && acked)
+        ? ' — echte Router brauchen fuer die Zustellung einen I2P-Peer im NetDB ' +
+          '(Spec 003: "Out of Scope: echtes I2P-Netz"). Der msg→ack-Nachweis laeuft ' +
+          'im Mock-Modus: --mode mock --phase all'
+        : '');
     check(
       `${label}: msg → ack (id=${short(msgId)})`,
       msgSeen && acked && elapsed < SLA_MS,
-      `message bei B=${msgSeen}, ack bei A=${acked}, elapsed=${elapsed} ms (SLA ${SLA_MS} ms)`
+      detail
     );
   } finally {
     await clientA.stop().catch(() => undefined);
@@ -314,7 +344,9 @@ async function runReal() {
   const factoryB = () => createNodeAdapter({ host: epB.host, port: epB.port, connectTimeoutMs: 10_000 });
 
   if (PHASE !== 'interop') {
-    await sessionCheck('real', factoryA, factoryB, 'real-ha', 'real-hb');
+    // Null-Hop: der echte Router legt die Session ohne I2P-Netz an und
+    // antwortet mit SESSION STATUS RESULT=OK (Spec 003: nur localhost).
+    await sessionCheck('real', factoryA, factoryB, 'real-ha', 'real-hb', ZERO_HOP_SESSION_OPTIONS);
   }
   if (PHASE !== 'handshake') {
     await interopRound('real A→Router1/B→Router2', factoryA, factoryB, 'real-i1', 'real-i2');
