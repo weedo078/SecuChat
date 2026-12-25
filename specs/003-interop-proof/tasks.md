@@ -38,19 +38,42 @@ Port-Wartezeit per `/dev/tcp`-Verbindungsversuch und einem Neustart als
 Reserve); der Handshake-Step wiederholt sich einmal nach einem Neustart.
 
 Auch die Session-Erzeugung hing: `SESSION CREATE` lief in den 70-s-Timeout
-("SAM request timed out after 70000ms: SESSION"). Ursache ist der
-SAM-Thread selbst, nicht die LeaseSet: Die SAM-Bridge laeuft in i2pd 2.59.0
-in einem eigenen Thread (`SAMBridge` erbt von `RunnableService`,
-`libi2pd/util.h:176-201`), und mit der Voreinstellung
-`sam.singlethread=true` wird die Destination DORT erzeugt
-(`libi2pd_client/SAM.cpp:1527-1529`) — inklusive Tunnel-Pool. Ohne Peers
-(frisches Datadir, kein Reseed) dreht die Tunnelsuche auf diesem Thread
-("Can't select first hop for a tunnel", "Can't find any router, skip
-creating tunnel") und der SAM-Thread antwortet nicht mehr. Gegenmittel:
-`--sam.singlethread=false` — dann laeuft die Destination im Service des
- Routers, der SAM-Thread bleibt frei und antwortet sofort. Der
-Produktcode bleibt unberuehrt; die Einstellung gilt nur fuer die
-CI-Router.
+("SAM request timed out after 70000ms: SESSION"). Die Ursache ist die
+**Ready-Regel von i2pd**, nicht der SAM-Thread: i2pd beantwortet
+`SESSION CREATE` erst, wenn die Destination „ready" ist
+(`libi2pd_client/SAM.cpp:472-479`, Readiness-Timer 3 s), und `IsReady()`
+verlangt ein LeaseSet UND mindestens einen Outbound-Tunnel
+(`libi2pd/Destination.h:151`). Beides braucht im Normalfall Peers aus dem
+I2P-Netz — im hermetischen Gate (Spec 003: „nur localhost") kann die
+Antwort also gar nicht kommen. Die Vermutung, der SAM-Thread sei der
+Blocker, war falsch: mit `sam.singlethread=true` wird die Destination DORT
+erzeugt (`libi2pd_client/SAM.cpp:1527-1529`) und die Tunnelsuche blockiert
+den Thread; mit `--sam.singlethread=false` laeuft sie in einem eigenen
+Thread (`RunnableClientDestination`) — das ist aber nur die Vorbedingung,
+die Ready-Regel bleibt bestehen.
+
+**Loesung: Null-Hop-Session.** i2pd kann Null-Hop-Tunnel erzeugen:
+`TunnelPool::SelectPeers()` kehrt bei `numHops <= 0` sofort zurueck, ohne
+Peers aus dem NetDB zu waehlen (`libi2pd/TunnelPool.cpp:669`), und
+`Tunnels::CreateInboundTunnel()` / `CreateOutboundTunnel()` erzeugen dann
+`ZeroHopsInboundTunnel` / `ZeroHopsOutboundTunnel` im Status „established"
+(`libi2pd/Tunnel.cpp:1024-1040, 1088-1106`). Das LeaseSet wird lokal
+erzeugt (`Destination::UpdateLeaseSet()` ->
+`ClientDestination::CreateNewLeaseSet()`, `libi2pd/Destination.cpp:270-276,
+1442-1494`) und hat eine gueltige Ablaufzeit (`LocalLeaseSet2`-Konstruktor:
+`SetExpirationTime(expirationTime*1000)`, `libi2pd/LeaseSet.cpp:855-950`).
+Damit ist `IsReady()` wahr und i2pd antwortet mit `SESSION STATUS
+RESULT=OK` — ohne I2P-Netz.
+
+Der Nachweis laeuft so: `SamClient` bekommt optionale `sessionOptions`; der
+Interop-Lauf setzt `inbound.length=0` und `outbound.length=0`
+(`SamClientOptions.sessionOptions`, `packages/shared-i2p/src/client.ts`).
+Die Optionen landen unveraendert in der `SESSION CREATE`-Zeile und werden
+von i2pd ueber `SAMBridge::CreateSession()` -> `CreateNewLocalDestination()`
+an die Destination gereicht (`libi2pd_client/SAM.cpp:1519-1531,
+`libi2pd_client/ClientContext.cpp:392-403`). Die Apps bleiben bei
+Real-Tunnels — die Optionen setzt nur der Nachweis. Abgesichert durch
+`packages/shared-i2p/test/session-options.test.ts`.
 
 ## Phase 1: Fundament (Skript)
 
@@ -68,6 +91,7 @@ CI-Router.
 - [x] T014 Router-Logs im Fehlerfall ausgeben (Diagnose)
 - [x] T015 Boot-Block nach `scripts/ci/i2pd-ci.sh` ausgelagert: `--reseed.file=` auf einen nicht existierenden Pfad (kein Reseed, kein Netz), Port-Wartezeit per `/dev/tcp`-Verbindungsversuch, Neustart-Reserve; Handshake-Step mit einem Wiederholungsversuch nach Router-Neustart
 - [x] T016 CI-Router mit `--sam.singlethread=false`: ohne Peers blockiert die Tunnelsuche sonst den SAM-Thread und `SESSION CREATE` antwortet nie (70-s-Timeout)
+- [x] T017 Null-Hop-Session fuer den Real-Modus: `inbound.length=0` / `outbound.length=0` — ohne I2P-Netz erzeugt i2pd Zero-Hops-Tunnel, die Destination wird „ready", und der Router antwortet mit `SESSION STATUS RESULT=OK` (Ready-Regel: `libi2pd/Destination.h:151`). `SamClientOptions.sessionOptions` reicht die Optionen unveraendert durch; der CI-Step prueft zusaetzlich „Destination: Local address" im Router-Log (Beweis, dass der echte i2pd die `SESSION CREATE` verarbeitet hat)
 
 ## Phase 3: Dokumentation
 

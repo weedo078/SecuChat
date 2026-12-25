@@ -10,6 +10,20 @@ sprechen dasselbe Protokoll" nur zur Hälfte belegt: der CI-Job prüft den
 Transport auf localhost, nicht den Weg über ein echtes I2P-Netz zwischen zwei
 Geräten.
 
+**Zwei Ebenen des Nachweises:**
+
+| Ebene | Was sie belegt | Wie |
+|-------|----------------|-----|
+| CI-Gate (hermetisch) | Protokoll-Parität der Wire-Spezifikation: msg→ack zwischen zwei Implementierungen über echte TCP-Sockets; zwei echte i2pd antworten mit `RESULT=OK` | `scripts/interop-e2e.mjs --mode mock --phase all` bzw. `--mode real --phase handshake` |
+| Geräte-Test (dieses Dokument) | derselbe Nachweis über ein echtes I2P-Netz zwischen zwei Geräten | manueller Ablauf unten |
+
+Im CI-Gate legt der echte i2pd seine Session mit **Null-Hop-Tunneln** an
+(`inbound.length=0`, `outbound.length=0`): i2pd antwortet auf
+`SESSION CREATE` erst, wenn die Destination „ready" ist — LeaseSet und
+Outbound-Tunnel (i2pd 2.59.0, `libi2pd/Destination.h:151`). Ohne I2P-Netz
+entstehen die nur ohne Peers. Das ersetzt den Geräte-Test **nicht**: dort
+laufen echte Tunnel, echte Peers und echte Zustellung.
+
 **Protokollversion:** SAM v3.1 (`HELLO VERSION MIN=3.0 MAX=3.1`, Antwort
 `HELLO REPLY RESULT=OK VERSION=3.1`).
 
