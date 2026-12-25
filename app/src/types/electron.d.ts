@@ -16,6 +16,9 @@ declare global {
       downloadUpdate?: () => Promise<{ success: boolean; error?: string }>;
       installUpdate?: () => Promise<void>;
 
+      // App-Menüleiste (main -> renderer)
+      onMenuCommand?: (callback: (command: string) => void) => (() => void);
+
       // Event listeners
       onUpdateChecking?: (callback: () => void) => (() => void);
       onUpdateAvailable?: (callback: (event: unknown, data: { version: string; releaseDate: string }) => void) => (() => void);

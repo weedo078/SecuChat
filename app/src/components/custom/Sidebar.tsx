@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Settings, Plus, Search, Share2, UserPlus, Trash2 } from 'lucide-react';
+import { MessageSquare, Plus, Search, Share2, UserPlus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -16,34 +16,39 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { toast } from 'sonner';
 
 interface SidebarProps {
   onAddContact: () => void;
   onShareContact: () => void;
-  onSettingsClick: () => void;
+  /** Wird nur auf Mobile gesetzt — blendet einen expliziten Schließen-Button ein. */
+  onClose?: () => void;
+  /** Fordert die Löschung an — die Bestätigung übernimmt der gemeinsame Dialog. */
+  onDeleteChat?: (chatId: string) => void;
 }
 
-export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: SidebarProps) {
+export function Sidebar({ onAddContact, onShareContact, onClose, onDeleteChat }: SidebarProps) {
   const { t } = useTranslation();
-  const { chats, activeChat, setActiveChat, contacts, createChat, user, deleteChat } = useApp();
+  const { chats, activeChat, setActiveChat, contacts, createChat, user, chatPreviews } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewChatDialog, setShowNewChatDialog] = useState(false);
-  const [chatToDelete, setChatToDelete] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const filteredChats = chats.filter(chat =>
     chat.contact?.name?.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  // Befehle aus der Electron-Menüleiste (H6/FR-010): Strg+F fokussiert die
+  // Suche, Strg+N öffnet den Dialog für einen neuen Chat.
+  useEffect(() => {
+    const focusSearch = () => searchInputRef.current?.focus();
+    const newChat = () => setShowNewChatDialog(true);
+    window.addEventListener('secuchat:focus-search', focusSearch);
+    window.addEventListener('secuchat:new-chat', newChat);
+    return () => {
+      window.removeEventListener('secuchat:focus-search', focusSearch);
+      window.removeEventListener('secuchat:new-chat', newChat);
+    };
+  }, []);
 
   const handleChatClick = (chat: Chat) => {
     setActiveChat(chat);
@@ -76,7 +81,7 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
   const getInitials = (name: string) => {
     return name
       .split(' ')
-      .map(n => n[0])
+      .map((n) => n[0])
       .join('')
       .toUpperCase()
       .slice(0, 2);
@@ -86,6 +91,22 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
     <div className="w-full h-full flex flex-col bg-card border-r border-border overflow-hidden">
       {/* Header */}
       <div className="p-4 border-b border-border shrink-0">
+        {/* Account in der Kopfleiste (M4) — kritische Aktionen gehören nicht
+            an den unteren Rand der Sidebar. */}
+        {user && (
+          <div className="mb-3 flex items-center gap-3 rounded-lg border border-border p-2">
+            <Avatar className="h-9 w-9" aria-label={t('sidebar.myAvatar', { name: user.username })}>
+              <AvatarFallback>{getInitials(user.username)}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{user.username}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {user.fingerprint.slice(0, 20)}...
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-semibold text-lg">{t('sidebar.chats')}</h2>
           <div className="flex gap-1">
@@ -154,12 +175,24 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
             >
               <Share2 className="h-5 w-5" aria-hidden="true" />
             </Button>
+            {onClose && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onClose}
+                aria-label={t('common.close')}
+                className="hover:bg-accent"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </Button>
+            )}
           </div>
         </div>
 
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <Input
+            ref={searchInputRef}
             placeholder={t('sidebar.searchChats')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -207,22 +240,23 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="font-medium truncate">{chat.contact?.name}</p>
                     {chat.lastMessageTimestamp && (
-                      <span className={`text-xs ${activeChat?.id === chat.id ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
+                      <span className={`text-xs shrink-0 ${activeChat?.id === chat.id ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
                         {formatTime(chat.lastMessageTimestamp)}
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    {/* Vorschau der letzten Nachricht statt „Online/Offline“ (M6/FR-014) */}
                     <p className={`text-sm truncate ${activeChat?.id === chat.id ? 'text-primary-foreground/70' : 'text-muted-foreground'}`}>
-                      {chat.contact?.status === 'online' ? t('common.online') : t('common.offline')}
+                      {chatPreviews[chat.id] ?? ''}
                     </p>
                     {chat.unreadCount > 0 && (
                       <Badge
                         variant={activeChat?.id === chat.id ? 'secondary' : 'default'}
-                        className="text-xs"
+                        className="text-xs shrink-0"
                         aria-label={t('sidebar.unreadMessages', { count: chat.unreadCount })}
                       >
                         {chat.unreadCount}
@@ -231,15 +265,16 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
                   </div>
                 </div>
                 </button>
+                {/* Löschaktion ist immer sichtbar — auf Touch gibt es keinen Hover (H2/FR-009) */}
                 <Button
                   variant="ghost"
                   size="icon"
-                  className={`opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ${
+                  className={`shrink-0 ${
                     activeChat?.id === chat.id ? 'text-primary-foreground hover:text-primary-foreground' : ''
                   }`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setChatToDelete(chat.id);
+                    onDeleteChat?.(chat.id);
                   }}
                   aria-label={t('sidebar.deleteChat', { name: chat.contact?.name })}
                 >
@@ -250,63 +285,6 @@ export function Sidebar({ onAddContact, onShareContact, onSettingsClick }: Sideb
           )}
         </div>
       </ScrollArea>
-
-      {/* Delete Chat Confirmation */}
-      <AlertDialog open={!!chatToDelete} onOpenChange={() => setChatToDelete(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('chat.deleteChatConfirm')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('chat.deleteChatDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (chatToDelete) {
-                  await deleteChat(chatToDelete);
-                  setChatToDelete(null);
-                  toast.success(t('chat.chatDeleted'));
-                }
-              }}
-              className="bg-destructive"
-            >
-              {t('common.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Footer */}
-      <div className="p-4 border-t border-border shrink-0">
-        <div className="flex items-center justify-between">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="flex-1"
-            onClick={onSettingsClick}
-          >
-            <Settings className="h-4 w-4 mr-2" aria-hidden="true" />
-            {t('common.settings')}
-          </Button>
-        </div>
-        {user && (
-          <div className="mt-3 pt-3 border-t border-border">
-            <div className="flex items-center gap-3">
-              <Avatar className="h-8 w-8" aria-label={t('sidebar.myAvatar', { name: user.username })}>
-                <AvatarFallback>{getInitials(user.username)}</AvatarFallback>
-              </Avatar>
-              <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm truncate">{user.username}</p>
-                <p className="text-xs text-muted-foreground truncate">
-                  {user.fingerprint.slice(0, 20)}...
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

@@ -21,7 +21,12 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SplashScreen: {
-      launchShowDuration: 2000,
+      // Kein fester 2-Sekunden-Ballast: der Splash blendet aus, sobald die
+      // App bereit ist (L5). Hinweis: das Capacitor-Plugin @capacitor/splash-screen
+      // ist aktuell nicht Teil der Abhaengigkeiten - bis dahin zeigt Android die
+      // native Launch-Splash aus dem Theme.
+      launchAutoHide: true,
+      launchShowDuration: 0,
       backgroundColor: '#000000',
     },
     StatusBar: {

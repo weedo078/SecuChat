@@ -3,45 +3,34 @@
  *
  * Provides bottom navigation bar for mobile devices.
  * Replaces the desktop sidebar with a touch-friendly bottom nav.
- * Uses CSS env(safe-area-inset-*) for safe area handling.
+ * Uses CSS env(safe-area-*) for safe area handling.
+ *
+ * H1/FR-005: Die Leiste trägt ausschliesslich NAVIGATION (Chats, Kontakte).
+ * Aktionen wie „Kontakt hinzufügen“ oder „Einstellungen“ liegen in der
+ * Kopfzeile des jeweiligen Bereichs bzw. im Benutzermenü.
  */
 
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Users, Settings } from 'lucide-react';
-import { useApp } from '@/contexts/AppContext';
+import { MessageSquare, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+export type MobileTab = 'chats' | 'contacts';
+
 interface MobileNavProps {
-  onAddContact: () => void;
-  onShareContact?: () => void;
-  onSettingsClick: () => void;
-  activeTab?: 'chats' | 'contacts' | 'settings';
+  activeTab: MobileTab;
+  onTabChange: (tab: MobileTab) => void;
+  /** Summe der ungelesenen Nachrichten — Badge mit Zahl (L4). */
+  unreadCount: number;
 }
 
-export function MobileNav({
-  onAddContact,
-  onSettingsClick,
-  activeTab = 'chats',
-}: MobileNavProps) {
+export function MobileNav({ activeTab, onTabChange, unreadCount }: MobileNavProps) {
   const { t } = useTranslation();
-  const { setActiveChat, chats, activeChat } = useApp();
-
-  const handleChatsClick = () => {
-    // If already on chats tab and a chat is active, go back to chat list
-    if (activeTab === 'chats' && activeChat) {
-      setActiveChat(null);
-    }
-  };
-
-  const handleContactsClick = () => {
-    onAddContact();
-  };
 
   return (
     <nav
       className={cn(
         'fixed bottom-0 left-0 right-0 z-50',
-        'bg-card/95 backdrop-blur-lg border-t border-border',
+        'border-t border-border bg-card/95 backdrop-blur-lg',
         'md:hidden' // Hide on desktop (md and up)
       )}
       style={{
@@ -49,12 +38,12 @@ export function MobileNav({
       }}
       aria-label={t('mobileNav.navigation')}
     >
-      <div className="flex items-center justify-around h-16">
+      <div className="flex h-16 items-center justify-around">
         {/* Chats Tab */}
         <button
-          onClick={handleChatsClick}
+          onClick={() => onTabChange('chats')}
           className={cn(
-            'flex flex-col items-center justify-center flex-1 h-full min-h-[44px]',
+            'flex h-full min-h-[44px] flex-1 flex-col items-center justify-center',
             'transition-colors duration-200',
             activeTab === 'chats'
               ? 'text-primary'
@@ -65,18 +54,23 @@ export function MobileNav({
         >
           <div className="relative">
             <MessageSquare className="h-6 w-6" aria-hidden="true" />
-            {chats.some((c) => c.unreadCount > 0) && (
-              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-primary" />
+            {unreadCount > 0 && (
+              <span
+                className="absolute -right-2 -top-2 min-w-[18px] rounded-full bg-primary px-1 text-center text-[11px] font-semibold leading-[18px] text-primary-foreground"
+                aria-label={t('sidebar.unreadMessages', { count: unreadCount })}
+              >
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
             )}
           </div>
-          <span className="text-xs mt-1">{t('mobileNav.chats')}</span>
+          <span className="mt-1 text-xs">{t('mobileNav.chats')}</span>
         </button>
 
         {/* Contacts Tab */}
         <button
-          onClick={handleContactsClick}
+          onClick={() => onTabChange('contacts')}
           className={cn(
-            'flex flex-col items-center justify-center flex-1 h-full min-h-[44px]',
+            'flex h-full min-h-[44px] flex-1 flex-col items-center justify-center',
             'transition-colors duration-200',
             activeTab === 'contacts'
               ? 'text-primary'
@@ -86,24 +80,7 @@ export function MobileNav({
           aria-current={activeTab === 'contacts' ? 'page' : undefined}
         >
           <Users className="h-6 w-6" aria-hidden="true" />
-          <span className="text-xs mt-1">{t('mobileNav.contacts')}</span>
-        </button>
-
-        {/* Settings Tab */}
-        <button
-          onClick={onSettingsClick}
-          className={cn(
-            'flex flex-col items-center justify-center flex-1 h-full min-h-[44px]',
-            'transition-colors duration-200',
-            activeTab === 'settings'
-              ? 'text-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          )}
-          aria-label={t('mobileNav.settings')}
-          aria-current={activeTab === 'settings' ? 'page' : undefined}
-        >
-          <Settings className="h-6 w-6" aria-hidden="true" />
-          <span className="text-xs mt-1">{t('mobileNav.settings')}</span>
+          <span className="mt-1 text-xs">{t('mobileNav.contacts')}</span>
         </button>
       </div>
     </nav>
@@ -122,23 +99,25 @@ interface MobileHeaderProps {
 }
 
 export function MobileHeader({ title, onBack, rightAction }: MobileHeaderProps) {
+  const { t } = useTranslation();
+
   return (
     <header
       className={cn(
         'sticky top-0 z-40',
-        'bg-card/95 backdrop-blur-lg border-b border-border'
+        'border-b border-border bg-card/95 backdrop-blur-lg'
       )}
       style={{
         paddingTop: 'env(safe-area-inset-top, 0px)',
       }}
     >
-      <div className="flex items-center justify-between h-14 px-4">
+      <div className="flex h-14 items-center justify-between px-4">
         <div className="flex items-center gap-3">
           {onBack && (
             <button
               onClick={onBack}
-              className="p-2 -ml-2 rounded-full hover:bg-accent min-w-[44px] min-h-[44px] flex items-center justify-center"
-              aria-label="Back"
+              className="-ml-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full p-2 hover:bg-accent"
+              aria-label={t('common.back')}
             >
               <svg
                 className="h-6 w-6"
@@ -156,7 +135,7 @@ export function MobileHeader({ title, onBack, rightAction }: MobileHeaderProps) 
               </svg>
             </button>
           )}
-          <h1 className="text-lg font-semibold truncate">{title}</h1>
+          <h1 className="truncate text-lg font-semibold">{title}</h1>
         </div>
         {rightAction && <div className="flex items-center">{rightAction}</div>}
       </div>

@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { isAndroid } from '@/services/platform';
+import { useState, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { useApp } from '@/contexts/AppContext';
 import { Header } from '@/components/custom/Header';
@@ -12,12 +12,14 @@ import { Onboarding } from '@/components/custom/Onboarding';
 import { FullScreenLock } from '@/components/custom/FullScreenLock';
 import { QuickLockButton } from '@/components/custom/QuickLockButton';
 import { UpdateNotification } from '@/components/custom/UpdateNotification';
-import { MobileNav } from '@/components/custom/MobileNav';
+import { MobileNav, type MobileTab } from '@/components/custom/MobileNav';
 import { MobileChatList } from '@/components/custom/MobileChatList';
-import type { Chat } from '@/types';
+import { MobileContactsList } from '@/components/custom/MobileContactsList';
+import { ConfirmDeleteChatDialog } from '@/components/custom/ConfirmDeleteChatDialog';
 import { Toaster } from '@/components/ui/sonner';
 
 function App() {
+  const { t } = useTranslation();
   const {
     user,
     initialize,
@@ -27,12 +29,16 @@ function App() {
     unlockApp,
     activeChat,
     setActiveChat,
-    deleteChat,
+    chats,
   } = useApp();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showContactManager, setShowContactManager] = useState(false);
   const [showShareContact, setShowShareContact] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // Aktiver Bereich der mobilen Navigation (H1/FR-005)
+  const [mobileTab, setMobileTab] = useState<MobileTab>('chats');
+  // Gemeinsamer Lösch-Dialog für Mobile und Desktop (H3/FR-007)
+  const [chatToDelete, setChatToDelete] = useState<string | null>(null);
   // Bug 1 fix: kein unlockDismissed-Flag mehr. Der State wurde vergessen
   // zurückzusetzen, sodass nach Auto-Lock der Unlock-Dialog nicht mehr öffnete.
   // FullScreenLock mounted direkt aus isLocked.
@@ -46,7 +52,7 @@ function App() {
   useEffect(() => {
     // Verify we're running in a secure context
     if (!window.isSecureContext && window.location.protocol !== 'file:') {
-      console.warn('[App] Not running in secure context — some features may be limited');
+      console.warn('[App] Not running in a secure context — some features may be limited');
     }
 
     // Verify Capacitor plugins are intact (if native platform)
@@ -64,12 +70,55 @@ function App() {
   };
   // Kein handleCloseUnlockDialog mehr nötig — FullScreenLock hat keinen Close-Button.
 
+  /**
+   * Befehle aus der Electron-App-Menüleiste (H6/FR-010).
+   *
+   * Das Menü sendet nur Befehlsnamen — die Logik bleibt hier im Renderer.
+   */
+  const handleMenuCommand = useCallback(
+    (command: string) => {
+      switch (command) {
+        case 'add-contact':
+          setShowContactManager(true);
+          break;
+        case 'share-contact':
+          setShowShareContact(true);
+          break;
+        case 'open-chats':
+          setActiveChat(null);
+          setMobileTab('chats');
+          break;
+        case 'lock-app':
+          lockApp();
+          break;
+        case 'open-settings':
+          setShowSettings(true);
+          break;
+        case 'focus-search':
+          window.dispatchEvent(new Event('secuchat:focus-search'));
+          break;
+        case 'new-chat':
+          window.dispatchEvent(new Event('secuchat:new-chat'));
+          break;
+        default:
+          console.warn('[App] Unbekannter Menübefehl:', command);
+      }
+    },
+    [lockApp, setActiveChat]
+  );
+
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.onMenuCommand) return;
+    return api.onMenuCommand(handleMenuCommand);
+  }, [handleMenuCommand]);
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
           <div className="h-8 w-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-muted-foreground">Wird geladen...</p>
+          <p className="text-muted-foreground">{t('common.loading')}</p>
         </div>
       </div>
     );
@@ -83,6 +132,8 @@ function App() {
       </>
     );
   }
+
+  const totalUnread = chats.reduce((sum, chat) => sum + (chat.unreadCount || 0), 0);
 
   return (
     <div className="fixed inset-0 bg-background flex flex-col">
@@ -98,19 +149,21 @@ function App() {
 
       {/* Main content with padding for fixed header */}
       <div className="flex-1 flex overflow-hidden" style={{ paddingTop: '4rem' }}>
-        {/* Desktop Sidebar */}
-        <div className="hidden lg:flex w-80 shrink-0 flex-col h-full overflow-hidden">
+        {/* Desktop Sidebar — ab md dauerhaft sichtbar (FR-004). Damit ist der
+            Bereich 768–1023 px nicht mehr leer. */}
+        <div className="hidden md:flex w-80 shrink-0 flex-col h-full overflow-hidden">
           <Sidebar
             onAddContact={() => setShowContactManager(true)}
             onShareContact={() => setShowShareContact(true)}
-            onSettingsClick={() => setShowSettings(true)}
+            onDeleteChat={setChatToDelete}
           />
         </div>
 
-        {/* Mobile Sidebar */}
+        {/* Mobile Sidebar (Sheet) — nur unter md erreichbar. */}
         <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-          <SheetContent side="left" className={`p-0 w-80 ${isAndroid() ? '[&>button]:hidden' : ''}`} style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+          <SheetContent side="left" className="p-0 w-80 [&>button]:hidden" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
             <Sidebar
+              onClose={() => setSidebarOpen(false)}
               onAddContact={() => {
                 setSidebarOpen(false);
                 setShowContactManager(true);
@@ -119,35 +172,33 @@ function App() {
                 setSidebarOpen(false);
                 setShowShareContact(true);
               }}
-              onSettingsClick={() => {
-                setSidebarOpen(false);
-                setShowSettings(true);
-              }}
+              onDeleteChat={setChatToDelete}
             />
           </SheetContent>
         </Sheet>
 
         {/* Main Content */}
         <div className="flex-1 flex flex-col h-full overflow-hidden">
-          {/* Mobile chat list — sichtbar auf Mobile wenn kein Chat aktiv ist. */}
+          {/* Mobile-Bereich — nur unter md und nur ohne aktiven Chat. */}
           {!activeChat && (
-            <div className="lg:hidden flex-1 flex flex-col overflow-hidden">
-              <MobileChatList
-                onChatSelect={(chat: Chat) => {
-                  void setActiveChat(chat);
-                }}
-                onDeleteChat={(chatId: string) => {
-                  void deleteChat(chatId);
-                }}
-                onMarkAsRead={() => {
-                  /* setActiveChat(chat) setzt unreadCount=0 intern; ein
-                     dedizierter markAsRead-API-Call folgt später. */
-                }}
-              />
+            <div className="md:hidden flex-1 flex flex-col overflow-hidden">
+              {mobileTab === 'chats' ? (
+                <MobileChatList
+                  onChatSelect={(chat) => {
+                    void setActiveChat(chat);
+                  }}
+                  onDeleteChat={setChatToDelete}
+                />
+              ) : (
+                <MobileContactsList
+                  onAddContact={() => setShowContactManager(true)}
+                  onShareContact={() => setShowShareContact(true)}
+                />
+              )}
             </div>
           )}
-          {/* ChatView — Desktop immer, Mobile nur bei aktivem Chat. */}
-          <div className={activeChat ? 'flex-1 flex flex-col h-full overflow-hidden' : 'hidden lg:flex flex-1 flex flex-col h-full overflow-hidden'}>
+          {/* ChatView — Desktop (ab md) immer, Mobile nur bei aktivem Chat. */}
+          <div className={activeChat ? 'flex-1 flex flex-col h-full overflow-hidden' : 'hidden md:flex flex-1 flex flex-col h-full overflow-hidden'}>
             <ChatView />
           </div>
         </div>
@@ -157,40 +208,44 @@ function App() {
           Message-Input des offenen Chats nicht überlagert wird. */}
       {!activeChat && (
         <MobileNav
-          onAddContact={() => setShowContactManager(true)}
-          onSettingsClick={() => setShowSettings(true)}
-          activeTab="chats"
+          activeTab={mobileTab}
+          onTabChange={setMobileTab}
+          unreadCount={totalUnread}
         />
       )}
 
       {/* Dialogs */}
-      <ContactManager 
-        isOpen={showContactManager} 
-        onClose={() => setShowContactManager(false)} 
+      <ContactManager
+        isOpen={showContactManager}
+        onClose={() => setShowContactManager(false)}
       />
       <AddContactDialog
         isOpen={showShareContact}
         onClose={() => setShowShareContact(false)}
         initialTab="share"
       />
-      <Settings 
-        isOpen={showSettings} 
-        onClose={() => setShowSettings(false)} 
+      <Settings
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
       />
+
+      {/* Gemeinsamer Lösch-Bestätigungsdialog (H3/FR-007) */}
+      <ConfirmDeleteChatDialog chatId={chatToDelete} onDismiss={() => setChatToDelete(null)} />
 
       {showFullScreenLock && (
         <FullScreenLock onUnlock={handleUnlock} />
       )}
 
-      {/* Quick-Lock FAB (mobile only) */}
-      {user && !isLocked && (
-        <div className="sm:hidden">
+      {/* Quick-Lock FAB — mobil, ohne aktiven Chat und oberhalb der Bottom-Nav
+          (H5/FR-006), damit die Navigation bedienbar bleibt. */}
+      {user && !isLocked && !activeChat && (
+        <div className="md:hidden">
           <QuickLockButton variant="fab" onLock={lockApp} />
         </div>
       )}
 
       <Toaster />
-      
+
       {/* Auto-update notifications */}
       <UpdateNotification />
     </div>

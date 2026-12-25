@@ -27,9 +27,12 @@
     "import": "Import",
     "imported": "Imported!",
     "name": "Name",
-    "passphrase": "Passphrase"
+    "passphrase": "Passphrase",
+    "stop": "Stop",
+    "refreshing": "Refreshing...",
+    "releaseToRefresh": "Release to refresh",
+    "pullToRefresh": "Pull to refresh"
   },
-
   "header": {
     "openMenu": "Open menu",
     "openUserMenu": "Open user menu",
@@ -42,9 +45,10 @@
     "encryptionStatus": "Encryption status: {{status}}",
     "unlock": "Unlock",
     "lock": "Lock",
-    "logout": "Log out"
+    "logout": "Log out",
+    "logoutConfirmTitle": "Log out?",
+    "logoutConfirmDescription": "This device will delete the profile and all locally stored data. Keys and messages cannot be restored afterwards."
   },
-
   "sidebar": {
     "chats": "Chats",
     "newChat": "New Chat",
@@ -62,9 +66,8 @@
     "unreadMessages": "{{count}} unread messages",
     "myAvatar": "My avatar: {{name}}"
   },
-
   "chat": {
-    "welcome": "Welcome to SecureChat",
+    "welcome": "Welcome to SecuChat",
     "welcomeDescription": "Select a chat from the list or add new contacts to start end-to-end encrypted communication.",
     "pgpActive": "PGP encryption active",
     "i2pConnected": "I2P connected",
@@ -115,9 +118,11 @@
     "unknownError": "Unknown error",
     "messageHistory": "Message history",
     "chatList": "Chat list",
-    "preview": "Preview"
+    "preview": "Preview",
+    "imageViewer": "Image viewer",
+    "decrypting": "Decrypting messages",
+    "messageStatus": "Status: {{status}}"
   },
-
   "status": {
     "sending": "Sending",
     "sent": "Sent",
@@ -125,14 +130,12 @@
     "read": "Read",
     "failed": "Failed"
   },
-
   "onboarding": {
-    "welcomeTitle": "Welcome to SecureChat",
+    "welcomeTitle": "Welcome to SecuChat",
     "welcomeSubtitle": "Setting up your secure messaging app",
     "start": "Start",
     "stepOf": "Step {{step}} of {{total}}",
     "done": "Done",
-
     "step1Title": "Create profile",
     "step1Subtitle": "How should others see you?",
     "yourName": "Your name",
@@ -142,7 +145,6 @@
     "deviceNameHelp": "Helps you distinguish your devices",
     "loadBackup": "Load existing backup",
     "loadBackupHelp": "Already have a backup? Restore your profile.",
-
     "step2Title": "Set passphrase",
     "step2Subtitle": "Protects your private keys",
     "passphrasePlaceholder": "Enter a strong passphrase",
@@ -151,7 +153,6 @@
     "passphraseImportant": "Important!",
     "passphraseWarning": "This passphrase cannot be reset. Keep it safe!",
     "passphraseMismatch": "Passphrases do not match",
-
     "step3Title": "Generate keys",
     "step3Subtitle": "Your encrypted identity",
     "generatingKeys": "Generating PGP and I2P keys...",
@@ -161,7 +162,6 @@
     "fingerprint": "Fingerprint",
     "generationError": "Error during generation",
     "generate": "Generate",
-
     "step4Title": "I2P Network",
     "step4Subtitle": "Java I2P is required",
     "iosNotSupported": "iOS not supported",
@@ -184,7 +184,6 @@
     "i2pdBrowserTimeout": "Connection timeout after {{timeout}}s. Please check:\n1. Is i2pd running?\n2. Is the SAM proxy reachable on port 7657?\n3. Check firewall settings",
     "javaI2pAndroidTimeout": "Connection timeout after {{timeout}}s. Please check:\n1. Is Java I2P running on the device and is the I2CP toggle under Settings → Advanced enabled?\n2. Is SAM via I2CP reachable on port 7656?\n3. Check firewall settings",
     "javaI2pTestError": "Connection test failed. Please check the Java I2P configuration (I2CP toggle under Settings → Advanced).",
-
     "step5Title": "Backup & Devices",
     "step5Subtitle": "Save your keys",
     "backupImportant": "Important!",
@@ -196,7 +195,6 @@
     "finish": "Finish",
     "saveError": "Error saving: {{error}}",
     "unknownError": "Unknown error",
-
     "addDevice": "Add device",
     "connectExistingAccount": "Connect this device with your existing account",
     "scanQr": "Scan QR code",
@@ -206,7 +204,6 @@
     "comingSoon": "This feature will be available soon.",
     "manualImportDescription": "Paste your backup file or enter your keys manually.",
     "contactImported": "Contact imported successfully!",
-
     "restoreTitle": "Restore backup",
     "restoreSubtitle": "Restore your profile from a backup file",
     "twoFilesRequired": "Two files required",
@@ -227,7 +224,6 @@
     "invalidBackup": "Invalid backup file",
     "fileReadError": "Could not read file",
     "restoreFailed": "Restore failed",
-
     "invalidFormat": "Invalid format: version, metadata, keys and network required",
     "unsupportedVersion": "Unsupported version: {{version}}",
     "invalidMetadata": "Invalid metadata: timestamp, username and deviceId required",
@@ -236,24 +232,19 @@
     "invalidJson": "Invalid JSON format. Please check the input.",
     "importError": "Error importing. Check your backup file."
   },
-
   "settings": {
     "title": "Settings",
     "description": "Configure your app settings and security options.",
-
     "appearance": "Appearance",
     "darkTheme": "Dark theme",
     "darkThemeDesc": "Use dark appearance",
-
     "language": "Language",
     "languageDesc": "Select app language",
-
     "notifications": "Notifications",
     "enableNotifications": "Enable notifications",
     "enableNotificationsDesc": "Receive push notifications",
     "sound": "Sound",
     "soundDesc": "Sound for new messages",
-
     "security": "Security",
     "autoLock": "Auto-lock",
     "autoLockDesc": "Lock app after inactivity",
@@ -264,23 +255,20 @@
     "duressPin": "Duress PIN",
     "duressPinConfigured": "Configured",
     "duressPinNotConfigured": "Not configured",
-
     "i2pNetwork": "I2P Network",
     "i2pConnection": "I2P connection",
     "samEnabled": "SAM mode enabled",
     "browserNative": "Browser native mode",
-
     "backupRestore": "Backup & Restore",
     "createBackup": "Create backup",
     "createBackupDesc": "Export encrypted backup",
     "restore": "Restore",
     "restoreDesc": "Import backup",
-
     "dangerZone": "Danger zone",
     "deleteAllData": "Delete all data",
-    "deleteAllDataDesc": "Delete all chats and contacts"
+    "deleteAllDataDesc": "Delete all chats and contacts",
+    "minutesShort": "min"
   },
-
   "backup": {
     "title": "Create backup",
     "description": "Create a complete, encrypted backup of all data.",
@@ -300,7 +288,6 @@
     "createTwoFiles": "Create backup (2 files)",
     "backupFailed": "Backup failed",
     "backupAndKeyDownloaded": "Backup and key have been downloaded!",
-
     "restoreTitle": "Restore backup",
     "restoreDescription": "You need both the backup file and the BackupKey file.",
     "selectBackupFile": "Select backup file",
@@ -316,7 +303,6 @@
     "fileReadError": "Could not read file",
     "restoreFailed": "Restore failed"
   },
-
   "deleteData": {
     "title": "Delete all data?",
     "description": "This action cannot be undone. All your chats, contacts and keys will be permanently deleted.",
@@ -324,7 +310,6 @@
     "confirmWord": "DELETE",
     "allDataDeleted": "All data has been deleted"
   },
-
   "duressPin": {
     "title": "Duress PIN",
     "description": "A duress PIN deletes all data when entered. Useful in emergency situations.",
@@ -335,7 +320,6 @@
     "pinTooShort": "PIN must be at least 4 characters",
     "pinMismatch": "PINs do not match"
   },
-
   "i2pConfig": {
     "title": "I2P Network Configuration",
     "description": "Configure the connection to your I2P router.",
@@ -354,7 +338,6 @@
     "configSaved": "I2P configuration saved successfully",
     "configError": "Error applying I2P configuration"
   },
-
   "unlock": {
     "title": "Unlock app",
     "description": "Enter your passphrase to access your messages.",
@@ -363,7 +346,6 @@
     "unlock": "Unlock",
     "wrongPassphrase": "Wrong passphrase"
   },
-
   "lock": {
     "fullscreen": {
       "title": "SecuChat locked",
@@ -372,7 +354,6 @@
     },
     "quickLock": "Lock app"
   },
-
   "contacts": {
     "title": "Manage contacts",
     "description": "Manage your contacts and their encryption keys.",
@@ -395,7 +376,6 @@
       "deleteButton": "Delete contact"
     }
   },
-
   "addContact": {
     "title": "Add contact",
     "description": "Add contact via .secuchat file or manually.",
@@ -444,7 +424,6 @@
     "openSettings": "Open settings",
     "permissionDeniedError": "Permission denied: {{message}}"
   },
-
   "verification": {
     "title": "Contact Verification",
     "description": "Verify {{name}} by comparing the safety phrase",
@@ -460,7 +439,6 @@
     "safetyPhraseCopied": "Safety phrase copied",
     "securityQrCode": "Security QR code"
   },
-
   "anonymity": {
     "anonymous": "Anonymous",
     "anonymousDesc": "IP hidden through I2P",
@@ -469,7 +447,6 @@
     "notAnonymous": "Not anonymous",
     "notAnonymousDesc": "IP address visible"
   },
-
   "fileTransfer": {
     "receiveFile": "Receive file",
     "receiveFileConfirm": "Do you want to receive this file?",
@@ -479,7 +456,6 @@
     "receiving": "Receiving",
     "dropFileHere": "Drop file here"
   },
-
   "voice": {
     "cancelRecording": "Cancel recording",
     "stopRecording": "Stop recording",
@@ -487,7 +463,6 @@
     "pause": "Pause",
     "play": "Play"
   },
-
   "group": {
     "createGroup": "Create new group",
     "selectNameAndMembers": "Choose a name and members (max. 10)",
@@ -505,7 +480,6 @@
     "you": "(You)",
     "leaveGroup": "Leave group"
   },
-
   "update": {
     "checking": "Checking for updates...",
     "available": "Update available",
@@ -516,18 +490,15 @@
     "restartNow": "Restart now",
     "error": "Update error"
   },
-
   "errorBoundary": {
     "title": "Something went wrong",
     "description": "An unexpected error occurred. Please try again."
   },
-
   "deviceQr": {
-    "connectDevice": "SecureChat device pairing",
+    "connectDevice": "SecuChat device pairing",
     "scanToAdd": "Scan this QR code to add {{name}} on a new device.",
     "qrValidFor": "This QR code is valid for 5 minutes."
   },
-
   "deviceScanner": {
     "cameraRequired": "Camera access required",
     "startCamera": "Start camera",
@@ -538,12 +509,42 @@
     "importBackupNote": "Please import your backup file to connect this device. The QR code only contains identification.",
     "deviceConnected": "Device successfully connected!"
   },
-
   "i2pAppInstall": {
     "title": "Java I2P router required",
     "description": "SecuChat needs the Java I2P router for anonymous communication. Please install the app from the Google Play Store and configure it: enable the I2CP toggle under Settings → Advanced, set bandwidth to Maximum under Settings → Bandwidth and Network, enable UPnP and the boot activation.",
     "installButton": "Open Java I2P in Play Store",
     "retryButton": "Retry",
     "steps": "Step 1: Install Java I2P from the Google Play Store and open the app\nStep 2: On first launch: set the language once (e.g. English)\nStep 3: Go to Settings → Advanced and enable the I2CP toggle\nStep 4: Go to Settings → Bandwidth and Network and enable 'Activate on boot'\nStep 5: Set upload and download bandwidth to Maximum\nStep 6: Enable UPnP\nStep 7: Start Java I2P (long-press to start) and return to SecuChat; tap 'Retry'"
+  },
+  "mobileNav": {
+    "navigation": "Navigation",
+    "chats": "Chats",
+    "contacts": "Contacts"
+  },
+  "notifications": {
+    "requestingPermission": "Requesting notification permission...",
+    "permissionDenied": "Notifications were denied",
+    "enabled": "Notifications enabled",
+    "disabled": "Notifications disabled",
+    "saveError": "Could not save the setting",
+    "openSettingsError": "Could not open the system settings",
+    "permissionGranted": "Permission granted",
+    "notSupported": "Not supported on this device",
+    "permissionDefault": "Permission not set",
+    "openSettings": "Open system settings",
+    "enable": "Enable notifications",
+    "enableDesc": "Show messages on this device",
+    "advanced": "Advanced settings",
+    "sound": "Sound",
+    "soundDesc": "Play a sound for new messages",
+    "vibration": "Vibration",
+    "vibrationDesc": "Vibrate for new messages",
+    "showPreview": "Show preview",
+    "showPreviewDesc": "Show the message content in the notification",
+    "priority": "Priority",
+    "priorityDesc": "How important notifications are",
+    "priorityHigh": "High",
+    "priorityNormal": "Normal",
+    "priorityLow": "Low"
   }
 }

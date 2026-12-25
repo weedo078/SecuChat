@@ -298,7 +298,7 @@ export function QRContactScanner({ onContactScanned, onError }: QRContactScanner
         />
         {progress.total === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-white text-sm bg-black/40">
-            <p>📷 Kamera aktiv — halte den animierten QR-Code in den Rahmen</p>
+            <p>{t('qr.scanInstructions')}</p>
           </div>
         )}
       </div>

@@ -3,14 +3,14 @@
  *
  * Optimized chat list for mobile devices with:
  * - Pull-to-refresh support
- * - Swipe actions for archive/delete
+ * - Swipe action for delete (mit Bestätigung, H3/FR-007)
  * - Touch-optimized list items
- * - Mobile-optimized avatars and text sizing
+ * - Vorschau der letzten Nachricht statt „Online/Offline“ (M6/FR-014)
  */
 
 import { useState, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Trash2, Archive, ChevronRight, Mail, MailOpen } from 'lucide-react';
+import { MessageSquare, Trash2, ChevronRight } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -20,9 +20,8 @@ import type { Chat } from '@/types';
 
 interface MobileChatListProps {
   onChatSelect: (chat: Chat) => void;
+  /** Fordert die Löschung an — die Bestätigung übernimmt der gemeinsame Dialog. */
   onDeleteChat?: (chatId: string) => void;
-  onArchiveChat?: (chatId: string) => void;
-  onMarkAsRead?: (chatId: string) => void;
 }
 
 interface SwipeState {
@@ -31,14 +30,9 @@ interface SwipeState {
   isSwiping: boolean;
 }
 
-export function MobileChatList({
-  onChatSelect,
-  onDeleteChat,
-  onArchiveChat,
-  onMarkAsRead,
-}: MobileChatListProps) {
+export function MobileChatList({ onChatSelect, onDeleteChat }: MobileChatListProps) {
   const { t } = useTranslation();
-  const { chats, activeChat, loadMessages } = useApp();
+  const { chats, activeChat, chatPreviews, loadMessages } = useApp();
   const [swipeState, setSwipeState] = useState<SwipeState>({
     chatId: null,
     translateX: 0,
@@ -79,7 +73,6 @@ export function MobileChatList({
     return date.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' });
   };
 
-  // Get unread status for a chat
   const getUnreadCount = useCallback((chat: Chat) => {
     return chat.unreadCount || 0;
   }, []);
@@ -149,34 +142,21 @@ export function MobileChatList({
       const deltaX = touchX - touchStartX.current;
       const deltaY = touchY - touchStartY.current;
 
-      // Determine if horizontal swipe (for swipe actions)
-      if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10) {
+      // Nur horizontaler Swipe nach links öffnet die Lösch-Aktion.
+      if (Math.abs(deltaX) > Math.abs(deltaY) && deltaX < -10) {
         e.preventDefault();
-        // Swipe left: archive/delete (negative deltaX)
-        // Swipe right: mark as read (positive deltaX)
-        if (deltaX < 0) {
-          // Left swipe - archive/delete actions
-          const clampedDelta = Math.max(-120, Math.min(0, deltaX));
-          setSwipeState({
-            chatId,
-            translateX: clampedDelta,
-            isSwiping: true,
-          });
-        } else {
-          // Right swipe - mark as read
-          const clampedDelta = Math.min(120, Math.max(0, deltaX));
-          setSwipeState({
-            chatId,
-            translateX: clampedDelta,
-            isSwiping: true,
-          });
-        }
+        const clampedDelta = Math.max(-120, Math.min(0, deltaX));
+        setSwipeState({
+          chatId,
+          translateX: clampedDelta,
+          isSwiping: true,
+        });
       }
     },
     [swipeState.isSwiping, handlePullMove]
   );
 
-  const handleTouchEnd = useCallback((chat: Chat) => {
+  const handleTouchEnd = useCallback(() => {
     // Handle pull-to-refresh end
     if (isPulling.current) {
       handlePullEnd();
@@ -185,23 +165,13 @@ export function MobileChatList({
 
     if (!swipeState.isSwiping) return;
 
-    // If swiped left far enough, keep open for archive/delete
     if (swipeState.translateX < -60) {
+      // Aktionen offen halten
       setSwipeState((prev) => ({
         ...prev,
         translateX: -80,
         isSwiping: false,
       }));
-    } else if (swipeState.translateX > 60) {
-      // If swiped right far enough, trigger mark as read
-      if (getUnreadCount(chat) > 0) {
-        onMarkAsRead?.(chat.id);
-      }
-      setSwipeState({
-        chatId: null,
-        translateX: 0,
-        isSwiping: false,
-      });
     } else {
       setSwipeState({
         chatId: null,
@@ -209,21 +179,11 @@ export function MobileChatList({
         isSwiping: false,
       });
     }
-  }, [swipeState.isSwiping, swipeState.translateX, handlePullEnd, getUnreadCount, onMarkAsRead]);
-
+  }, [swipeState.isSwiping, swipeState.translateX, handlePullEnd]);
 
   const handleDelete = (chatId: string) => {
+    // Die Bestätigung übernimmt der gemeinsame Dialog (H3/FR-007).
     onDeleteChat?.(chatId);
-    setSwipeState({ chatId: null, translateX: 0, isSwiping: false });
-  };
-
-  const handleArchive = (chatId: string) => {
-    onArchiveChat?.(chatId);
-    setSwipeState({ chatId: null, translateX: 0, isSwiping: false });
-  };
-
-  const handleMarkAsRead = (chatId: string) => {
-    onMarkAsRead?.(chatId);
     setSwipeState({ chatId: null, translateX: 0, isSwiping: false });
   };
 
@@ -282,46 +242,21 @@ export function MobileChatList({
             const translateX = isSwiped ? swipeState.translateX : 0;
 
             const unreadCount = getUnreadCount(chat);
+            const preview = chatPreviews[chat.id] ?? '';
 
             return (
               <div
                 key={chat.id}
                 className="relative overflow-hidden"
                 onTouchMove={(e) => handleTouchMove(e, chat.id)}
-                onTouchEnd={() => handleTouchEnd(chat)}
+                onTouchEnd={handleTouchEnd}
               >
-                {/* Swipe actions background - Left side (Mark as Read) */}
-                {swipeState.translateX > 0 && swipeState.chatId === chat.id && (
-                  <div className="absolute inset-0 flex items-center bg-muted">
-                    <button
-                      onClick={() => handleMarkAsRead(chat.id)}
-                      className={cn(
-                        "h-full px-4 flex items-center justify-center min-w-[80px] touch-target transition-colors",
-                        unreadCount > 0
-                          ? "bg-blue-500 text-white"
-                          : "bg-muted text-muted-foreground"
-                      )}
-                      aria-label={unreadCount > 0 ? t('chat.markAsRead') : t('chat.alreadyRead')}
-                      disabled={unreadCount === 0}
-                    >
-                      {unreadCount > 0 ? <MailOpen className="h-5 w-5" /> : <Mail className="h-5 w-5" />}
-                    </button>
-                  </div>
-                )}
-
-                {/* Swipe actions background - Right side (Archive/Delete) */}
+                {/* Swipe-Aktion: Löschen (mit Bestätigung) */}
                 {(!swipeState.chatId || swipeState.chatId !== chat.id || swipeState.translateX <= 0) && (
                   <div className="absolute inset-0 flex justify-end items-center bg-muted">
                     <button
-                      onClick={() => handleArchive(chat.id)}
-                      className="h-full px-4 bg-secondary text-secondary-foreground flex items-center justify-center min-w-[80px] touch-target active:bg-secondary/80"
-                      aria-label={t('chat.archiveChat')}
-                    >
-                      <Archive className="h-5 w-5" />
-                    </button>
-                    <button
                       onClick={() => handleDelete(chat.id)}
-                      className="h-full px-4 bg-destructive text-destructive-foreground flex items-center justify-center min-w-[80px] touch-target active:bg-destructive/80"
+                      className="h-full px-4 bg-destructive text-destructive-foreground flex items-center justify-center min-w-[80px] touch-target active:brightness-110"
                       aria-label={t('chat.deleteChat')}
                     >
                       <Trash2 className="h-5 w-5" />
@@ -344,7 +279,7 @@ export function MobileChatList({
                   aria-label={t('sidebar.startChatWith', { name: chat.contact?.name })}
                   aria-current={isActive ? 'page' : undefined}
                 >
-                  {/* Avatar */}
+                  {/* Avatar mit Anwesenheitspunkt */}
                   <div className="relative shrink-0">
                     <Avatar className="h-12 w-12">
                       <AvatarFallback className={isActive ? 'bg-primary-foreground/20' : ''}>
@@ -362,7 +297,7 @@ export function MobileChatList({
                     )}
                   </div>
 
-                  {/* Content */}
+                  {/* Content: Name, Zeit, Vorschau der letzten Nachricht */}
                   <div className="flex-1 min-w-0 text-left">
                     <div className="flex items-center justify-between gap-2">
                       <h3
@@ -391,16 +326,15 @@ export function MobileChatList({
                           isActive ? 'text-primary-foreground/70' : 'text-muted-foreground'
                         )}
                       >
-                        {chat.contact?.status === 'online'
-                          ? t('common.online')
-                          : t('common.offline')}
+                        {preview}
                       </p>
-                      {chat.unreadCount > 0 && (
+                      {unreadCount > 0 && (
                         <Badge
                           variant={isActive ? 'secondary' : 'default'}
                           className="text-xs shrink-0"
+                          aria-label={t('sidebar.unreadMessages', { count: unreadCount })}
                         >
-                          {chat.unreadCount}
+                          {unreadCount}
                         </Badge>
                       )}
                     </div>
