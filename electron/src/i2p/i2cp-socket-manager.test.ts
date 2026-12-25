@@ -133,7 +133,9 @@ vi.mock('node:net', () => {
     // `new net.Socket()` is used in `connectTo()` / `acceptIncoming()`
     // placeholder branches. Provide a no-op factory that returns an
     // EventEmitter-shaped placeholder.
-    Socket: vi.fn(() => makeFakeSocket()),
+    // vitest 5: vi.fn-Implementierungen muessen 'function'/'class' sein,
+    // sonst ist der Mock nicht konstruierbar ("is not a constructor").
+    Socket: vi.fn(function () { return makeFakeSocket(); }),
     /**
      * Test-only knob: advance the simulated router clock so the next
      * GET_DATE write returns a frame carrying `ms`. Used by the

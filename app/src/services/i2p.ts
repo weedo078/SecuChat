@@ -1,8 +1,19 @@
 /**
  * I2P Service — High-level API for I2P communication
  *
- * Sits on top of SAMService. Manages identity, peers, message routing.
- * Requires i2pd + sam-proxy running locally.
+ * Sits on top of the platform transport. Manages identity, peers, message routing.
+ *
+ * Spec 001 / T022 — aktive Backends:
+ *   - Android (natives „SAM“-Plugin vorhanden): shared-i2p SamClient via
+ *     Capacitor-Adapter (`sharedI2pService`).
+ *   - Electron/Desktop: IPC-Brücke — im Main-Prozess läuft seit T023 der
+ *     geteilte SAM-Client (`SamSharedPlugin`), der Renderer bleibt auf der
+ *     unveränderten IPC-Surface.
+ *   - Browser/PWA: shared-i2p SamClient via sam-proxy WS-Adapter (aktiv,
+ *     Default); Legacy-SAM-Bridge (`samService`) nur noch hinter
+ *     `localStorage.secuchat_i2p_backend = 'legacy'`.
+ *   - Android ohne natives „SAM“-Plugin: Legacy-I2CP-Plugin (i2pPlugin) —
+ *     wechselt automatisch, sobald das Java-Plugin existiert.
  */
 
 import nacl from 'tweetnacl';
@@ -11,6 +22,7 @@ import { samService, type SAMConfig } from './i2pSam';
 import { logger } from '@/utils/logger';
 import { i2pPlugin } from './i2pPlugin';
 import { platformService } from './platform';
+import { sharedI2pService, hasCapacitorSamPlugin } from './sharedI2p';
 import { type ElectronI2PAPI } from './electronI2pTypes';
 export { samService, type SAMConfig };
 export type { ElectronI2PAPI };
@@ -40,6 +52,13 @@ interface ElectronI2PStreamClosedEvent {
   reason?: string;
 }
 
+/** T041: Delivery-Event des Main-Prozesses (nur SAM-Backend). */
+interface ElectronI2PDeliveryEvent {
+  msgId?: string;
+  envelopeId?: string;
+  state?: 'sent' | 'acked' | 'failed';
+}
+
 /**
  * Returns the typed Electron IPC bridge, or `null` if we're not running
  * inside Electron (browser, Capacitor/Android, or no `electronAPI` exposed
@@ -57,6 +76,8 @@ export interface I2PIdentity {
   privateKey: Uint8Array;
   b32Address: string;
   samDestination?: string;
+  /** Öffentliche SAM-Destination (b64) — nötig für Capacitor-Restore (T022). */
+  samDestinationPub?: string;
 }
 
 export interface I2PPeer {
@@ -77,6 +98,20 @@ export interface I2PStatus {
   leasesetPublished?: boolean;  // true when inbound tunnels are ready
 }
 
+/** T041: Statusübergang einer ausgehenden Nachricht (queued→sent→acked). */
+export interface I2PDeliveryInfo {
+  msgId: string;
+  state: 'sent' | 'acked' | 'failed';
+}
+
+/**
+ * Aktiver Transport im Renderer (Spec 001):
+ *   - `shared`   — geteilter SamClient (Browser/PWA-WS bzw. Android-nativ)
+ *   - `plugin`   — i2pPlugin: Android-nativ (Legacy-I2CP) oder Electron-IPC
+ *   - `sambridge`— Legacy-WS-SAM-Bridge (Browser-Fallback hinter Flag)
+ */
+type ActiveBackend = 'shared' | 'plugin' | 'sambridge';
+
 class I2PService {
   private identity: I2PIdentity | null = null;
   private peers: Map<string, I2PPeer> = new Map();
@@ -86,6 +121,10 @@ class I2PService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- incoming messages have dynamic structure
   private messageHandlers: ((from: string, message: any) => void)[] = [];
   private statusHandlers: ((status: I2PStatus) => void)[] = [];
+  private deliveryHandlers: ((info: I2PDeliveryInfo) => void)[] = [];
+
+  /** Aktiver Transport — steuert connect/send/sendFile-Dispatch (T022). */
+  private activeBackend: ActiveBackend = 'sambridge';
 
   private currentStatus: I2PStatus = {
     samConnected: false,
@@ -104,21 +143,45 @@ class I2PService {
   private electronI2pUnsubs: Array<() => void> = [];
 
   /**
-   * Initialize I2P service — dispatches to the platform-specific backend.
-   * Priority: Capacitor/Android → Electron/Desktop → SAM-bridge (browser).
+   * Init-Dispatch nach Plattform (Spec 001 / T022):
+   *   Android + natives „SAM“-Plugin → shared-i2p (Capacitor-Adapter)
+   *   Android ohne Plugin            → Legacy-I2CP-Plugin (bis T050-Äquivalent)
+   *   Electron                       → IPC (Main = shared-i2p, T023)
+   *   Browser/PWA                    → shared-i2p WS (aktiv) / Legacy hinter Flag
    */
   async initialize(config?: SAMConfig): Promise<I2PStatus> {
     if (platformService.isAndroidNative()) {
+      if (hasCapacitorSamPlugin()) {
+        return this.initializeViaSharedClient(config);
+      }
       return this.initializeViaI2PPlugin(config);
     }
     if (platformService.isElectron()) {
       return this.initializeViaElectronI2P(config);
     }
+    // Browser/PWA: shared-i2p ist aktiv — die Legacy-SAM-Bridge bleibt als
+    // Fallback hinter `secuchat_i2p_backend=legacy` erreichbar.
+    if (this.shouldUseSharedBackend()) {
+      return this.initializeViaSharedClient(config);
+    }
     return this.initializeViaSAMBridge(config); // browser fallback (Phase-5 removal)
+  }
+
+  /** Feature-Flag: Default = shared-i2p aktiv; 'legacy' schaltet zurück. */
+  private shouldUseSharedBackend(): boolean {
+    try {
+      const override = typeof localStorage !== 'undefined'
+        ? localStorage.getItem('secuchat_i2p_backend')
+        : null;
+      return override !== 'legacy';
+    } catch {
+      return true;
+    }
   }
 
   private async initializeViaI2PPlugin(config?: SAMConfig): Promise<I2PStatus> {
     void config;
+    this.activeBackend = 'plugin';
     const hostOverride = (typeof localStorage !== 'undefined'
       ? localStorage.getItem('secuchat_sam_host')
       : null) || '';
@@ -177,6 +240,126 @@ class I2PService {
     }
   }
 
+  /**
+   * shared-i2p (T022, aktiv): geteilter SamClient über
+   *   - Capacitor-Adapter (Android, natives „SAM“-Plugin), oder
+   *   - sam-proxy WS-Adapter (Browser/PWA).
+   *
+   * Der Client kapselt HELLO/SESSION/DEST/Backoff/Outbox/Acks — App-seitig
+   * ändern sich nur die Delivery-/Status-Events, nicht das Nachrichtenformat.
+   */
+  private async initializeViaSharedClient(config?: SAMConfig): Promise<I2PStatus> {
+    const androidNative = platformService.isAndroidNative();
+    const hostOverride = (typeof localStorage !== 'undefined'
+      ? localStorage.getItem('secuchat_sam_host')
+      : null) || '';
+    const defaultPort = androidNative ? 7656 : 7657;
+    const samConfig: SAMConfig = config || {
+      host: hostOverride || '127.0.0.1',
+      port: defaultPort,
+      enabled: true,
+    };
+
+    this.ensureSharedHandlers();
+    try {
+      const result = await sharedI2pService.start({
+        samHost: samConfig.host,
+        samPort: samConfig.port,
+        destPrivB64: this.identity?.samDestination,
+        destPubB64: this.identity?.samDestinationPub,
+        androidNative,
+      });
+      this.activeBackend = 'shared';
+
+      // Identitäts-Sync: frische Identität → App persistiert verschlüsselt
+      // (Art. IV); bestehende Identität → b32 aus der Session übernehmen.
+      let newDestination = false;
+      if (this.identity) {
+        if (result.privB64 && this.identity.samDestination !== result.privB64) {
+          this.identity.samDestination = result.privB64;
+          newDestination = true;
+        }
+        if (result.pubB64 && !this.identity.samDestinationPub) {
+          this.identity.samDestinationPub = result.pubB64;
+        }
+        if (result.b32) this.identity.b32Address = result.b32;
+      }
+
+      this.currentStatus = {
+        samConnected: true,
+        samAvailable: true,
+        address: result.b32 || this.getAddress(),
+        newDestinationGenerated: newDestination,
+        leasesetPublished: true,
+      };
+
+      await this.syncB32ToUser();
+      this.notifyStatusChange();
+      return this.currentStatus;
+    } catch (e) {
+      this.currentStatus = {
+        samConnected: false,
+        samAvailable: false,
+        address: null,
+        error: e instanceof Error ? e.message : 'shared-i2p init fehlgeschlagen',
+      };
+      this.notifyStatusChange();
+      return this.currentStatus;
+    }
+  }
+
+  /**
+   * Einmalige Handler-Registrierung am shared Backend (T022/T032/T041):
+   * Status-Events → I2PStatus (UI-Anbindung), Delivery-Events → Store-Hook.
+   */
+  private sharedHandlersRegistered = false;
+
+  private ensureSharedHandlers(): void {
+    if (this.sharedHandlersRegistered) return;
+    this.sharedHandlersRegistered = true;
+    sharedI2pService.setHandlers({
+      onMessage: (from, body) => {
+        try {
+          const message = JSON.parse(body);
+          this.messageHandlers.forEach(handler => handler(from, message));
+        } catch {
+          this.messageHandlers.forEach(handler => handler(from, body));
+        }
+      },
+      onDelivery: (info) => this.emitDelivery(info),
+      onStatus: (status, detail) => {
+        if (this.activeBackend !== 'shared') return;
+        if (status === 'offline') {
+          this.currentStatus = {
+            ...this.currentStatus,
+            samConnected: false,
+            samAvailable: true,
+            address: null,
+            error: detail ?? 'I2P offline',
+          };
+          this.notifyStatusChange();
+        } else if (status === 'reconnecting') {
+          // Der Client treibt die Wiederherstellung selbst (US2) — für die
+          // UI bleibt die Session "verbunden", solange sie nicht offline ist.
+          this.currentStatus = { ...this.currentStatus, samConnected: true, error: undefined };
+          this.notifyStatusChange();
+        }
+        // 'initializing' → kein UI-Flackern; 'ready' kommt als onReady.
+      },
+      onReady: (b32) => {
+        this.currentStatus = {
+          samConnected: true,
+          samAvailable: true,
+          address: b32 || this.currentStatus.address,
+          error: undefined,
+          leasesetPublished: true,
+        };
+        if (this.identity && b32) this.identity.b32Address = b32;
+        this.notifyStatusChange();
+      },
+    });
+  }
+
   private async syncB32ToUser(): Promise<void> {
     // Resolve the live b32 from whichever backend is currently driving us.
     // On Capacitor/Android we read from the native plugin; on Electron we
@@ -212,6 +395,9 @@ class I2PService {
    * Returns `null` if no backend is reachable.
    */
   private async getLiveB32(): Promise<string | null> {
+    if (this.activeBackend === 'shared') {
+      return this.currentStatus.address ?? this.identity?.b32Address ?? null;
+    }
     if (platformService.isAndroidNative()) {
       return i2pPlugin.getB32Address();
     }
@@ -233,18 +419,19 @@ class I2PService {
 
   /**
    * Initialize I2P through the Electron `electronAPI.i2pInvoke` /
-   * `onI2pEvent` IPC bridge (wired in Task 8/9 by `electron/src/preload.ts`
-   * + `electron/src/main.ts`). This is the Desktop path; it replaces the
-   * legacy SAM-bridge flow which spoke HTTP+WS to a separately-spawned
-   * sam-proxy.
+   * `onI2pEvent` IPC bridge. Since Spec 001 / T023 the MAIN process runs the
+   * shared SAM client (`SamSharedPlugin`) — the renderer surface is
+   * unchanged, the data path is no longer split between I2CP (inbound) and
+   * sam-proxy WS (outbound).
    *
    * Failure modes (all return I2PStatus, never throw):
    *   - `window.electronAPI` undefined → "Electron-API nicht verfügbar"
-   *   - I2P router not installed (isAvailable=false) → "I2P-Router nicht installiert..."
+   *   - I2P router not reachable (isAvailable=false) → router-missing text
    *   - start/acceptIncoming throws → propagates the message
    */
   private async initializeViaElectronI2P(config?: SAMConfig): Promise<I2PStatus> {
     void config;
+    this.activeBackend = 'plugin';
 
     // Drop any previously-registered event listeners from an earlier
     // init — the IPC bridge would otherwise fire every i2pMessage event
@@ -270,7 +457,7 @@ class I2PService {
           samConnected: false,
           samAvailable: false,
           address: null,
-          error: 'I2P-Router nicht installiert. Bitte Java I2P installieren.',
+          error: 'I2P-Router nicht erreichbar. Bitte i2pd/Java I2P mit SAM (7656) installieren und starten.',
         };
         this.notifyStatusChange();
         return this.currentStatus;
@@ -278,24 +465,16 @@ class I2PService {
 
       const result = await electronI2p.i2pInvoke('start', {
         host: '127.0.0.1',
-        port: 7654,
+        port: 7654, // Historischer Renderer-Default — das SAM-Backend mappt intern auf 7656.
         nickname: 'SecuChat',
       }) as { b32Address: string };
 
-      // Phase-2 handshake complete: Electron I2CP layer now derives a real
-      // b32 from the local privKey and confirms SessionStatus=Created before
-      // returning. The previous sentinel-guard has been removed; any b32
-      // that reaches this point is wire-format valid.
       this.currentStatus = {
         samConnected: true,
         samAvailable: true,
         address: result.b32Address,
-        // Phase-6: verify via LeaseSet lookup. Today the IPC plugin has
-        // no dedicated "isLeaseSetPublished" query — start() returning a
-        // b32 implies a session, but inbound-tunnel readiness is not
-        // guaranteed until i2pd's netdb accepts the published LeaseSet
-        // (which can take 30-60s after start on first boot). Until then
-        // the connectTo path will retry on LeaseSet-not-found.
+        // Der shared Client publiziert die LeaseSet aktiv
+        // (`publishLeaseSet`-Trick) und markiert ready erst danach.
         leasesetPublished: true,
       };
 
@@ -318,6 +497,24 @@ class I2PService {
         electronI2p.onI2pEvent('i2pStreamClosed', (raw: unknown) => {
           const data = raw as ElectronI2PStreamClosedEvent;
           logger.log('[I2P] stream closed:', data.streamId, data.reason);
+        }),
+        // T032: Live-Status (reconnecting/offline/ready) aus dem Main-Prozess.
+        electronI2p.onI2pEvent('i2pStatus', (raw: unknown) => {
+          const data = raw as { connected?: boolean; b32Address?: string };
+          if (typeof data?.connected !== 'boolean') return;
+          this.currentStatus = {
+            ...this.currentStatus,
+            samConnected: data.connected,
+            ...(data.b32Address ? { address: data.b32Address } : {}),
+          };
+          if (data.connected) this.currentStatus.error = undefined;
+          this.notifyStatusChange();
+        }),
+        // T041: queued→sent→acked-Korrelation aus dem SAM-Backend.
+        electronI2p.onI2pEvent('i2pDelivery', (raw: unknown) => {
+          const data = raw as ElectronI2PDeliveryEvent;
+          if (!data?.msgId || !data.state) return;
+          this.emitDelivery({ msgId: data.msgId, state: data.state });
         }),
       );
 
@@ -356,6 +553,7 @@ class I2PService {
   }
 
   private async initializeViaSAMBridge(config?: SAMConfig): Promise<I2PStatus> {
+    this.activeBackend = 'sambridge';
     // DEV/TEST: optionaler SAM-Bridge-Host via localStorage (z.B. Emulator→10.0.2.2, Telefon→Host-LAN-IP)
     const hostOverride = (typeof localStorage !== 'undefined'
       ? localStorage.getItem('secuchat_sam_host')
@@ -460,12 +658,14 @@ class I2PService {
 
     // Preserve SAM destination if it was set before identity creation
     const existingSamDestination = this.identity?.samDestination;
+    const existingSamDestinationPub = this.identity?.samDestinationPub;
 
     this.identity = {
       publicKey: keypair.publicKey,
       privateKey: keypair.secretKey,
       b32Address,
       ...(existingSamDestination ? { samDestination: existingSamDestination } : {}),
+      ...(existingSamDestinationPub ? { samDestinationPub: existingSamDestinationPub } : {}),
     };
 
     // Zero the raw keypair bytes — identity now holds the only copy
@@ -477,7 +677,10 @@ class I2PService {
     // This fixes a race where the auto-onboarding path sets the destination
     // via the native plugin first, then calls generateIdentity() which
     // would otherwise overwrite it with a second one.
-    if (samService.isSAMConnected() && !this.identity.samDestination) {
+    if (this.activeBackend === 'shared' && sharedI2pService.isRunning()) {
+      // shared-i2p aktiv: Destination/B32 liefert der Client (ready-Event);
+      // hier nichts überschreiben.
+    } else if (samService.isSAMConnected() && !this.identity.samDestination) {
       try {
         const session = await samService.generateDestination();
         // SESSION CREATE needs the PRIVATE key (PRIV= from DEST GENERATE)
@@ -509,7 +712,13 @@ class I2PService {
   /**
    * Restore identity from stored keys
    */
-  async restoreIdentity(publicKeyB64: string, privateKeyB64: string, samDestination?: string, i2pAddress?: string): Promise<I2PIdentity> {
+  async restoreIdentity(
+    publicKeyB64: string,
+    privateKeyB64: string,
+    samDestination?: string,
+    i2pAddress?: string,
+    samDestinationPub?: string,
+  ): Promise<I2PIdentity> {
     logger.log('[I2P] restoreIdentity called, samDestination present:', !!samDestination, 'i2pAddress present:', !!i2pAddress);
     const publicKey = tryBase64ToUint8Array(publicKeyB64);
     const privateKey = tryBase64ToUint8Array(privateKeyB64);
@@ -534,6 +743,7 @@ class I2PService {
       privateKey,
       b32Address,
       samDestination,
+      ...(samDestinationPub ? { samDestinationPub } : {}),
     };
 
     this.notifyStatusChange();
@@ -568,6 +778,13 @@ class I2PService {
     this.notifyStatusChange();
   }
 
+  /** Öffentliche SAM-Destination ergänzen (Capacitor-Restore, T022). */
+  setSamDestinationPub(samDestinationPub: string): void {
+    if (this.identity) {
+      this.identity.samDestinationPub = samDestinationPub;
+    }
+  }
+
   getIdentity(): I2PIdentity | null {
     return this.identity;
   }
@@ -596,12 +813,13 @@ class I2PService {
   }
 
   /**
-   * Connect to a peer via I2P SAM.
+   * Connect to a peer via the ACTIVE transport.
    * Deduplicates concurrent calls for the same peer to prevent connect storms.
    *
-   * @param opts.maxRetries retry budget handed down to the SAM layer. Callers that
+   * @param opts.maxRetries retry budget handed down to the legacy SAM layer. Callers that
    *   poll on their own schedule (periodic status check) should pass 0 so a failed
    *   attempt returns immediately instead of occupying the peer slot for ~67 s.
+   *   shared-i2p steuert das intern (ContactStreamCache + Backoff).
    */
   async connectToPeer(
     b32Address: string,
@@ -641,8 +859,7 @@ class I2PService {
     const existing = this.peers.get(b32Address);
     if (
       existing?.status === 'connected' &&
-      existing.samStreamId != null &&
-      (platformService.isAndroidNative() || samService.isStreamOpen(existing.samStreamId))
+      (this.activeBackend === 'shared' || (existing.samStreamId != null && this.isStreamAlive(existing)))
     ) {
       logger.log('[I2P] Peer already connected:', b32Address.slice(0, 20));
       return existing;
@@ -659,18 +876,23 @@ class I2PService {
     this.peers.set(b32Address, peer);
 
     try {
-      logger.log(`[I2P] Calling ${platformService.isAndroidNative() ? 'i2pPlugin' : 'samService'}.connectTo for:`, b32Address.slice(0, 20));
-      const streamId = platformService.isAndroidNative()
-        ? await i2pPlugin.connectTo(b32Address, 60000, maxRetries)
-        : (await samService.connectTo(b32Address, maxRetries)).id;
-      peer.samStreamId = streamId;
+      if (this.activeBackend === 'shared') {
+        // FR-003: genau eine Live-Verbindung je Kontakt — der Client
+        // dedupliziert Dials und kümmert sich um NAMING/Backoff selbst.
+        await sharedI2pService.connectPeer(b32Address);
+        peer.samStreamId = undefined;
+      } else if (this.activeBackend === 'plugin') {
+        peer.samStreamId = await i2pPlugin.connectTo(b32Address, 60000, maxRetries);
+      } else {
+        peer.samStreamId = (await samService.connectTo(b32Address, maxRetries)).id;
+      }
       peer.status = 'connected';
       peer.lastSeen = Date.now();
-      logger.log('[I2P] Peer connected successfully:', b32Address.slice(0, 20), 'stream:', streamId);
+      logger.log('[I2P] Peer connected successfully:', b32Address.slice(0, 20));
     } catch (error) {
       logger.error('[I2P] Failed to connect to peer:', error);
       peer.status = 'disconnected';
-      
+
       // Provide user-friendly error message
       const errorMessage = error instanceof Error ? error.message : String(error);
       if (errorMessage.includes('LeaseSet not found') || errorMessage.includes('CANT_REACH_PEER')) {
@@ -690,6 +912,17 @@ class I2PService {
   }
 
   /**
+   * Stream-Lebendigkeitsprüfung je Backend — `plugin`/`shared` verwalten
+   * Streams im Plugin bzw. Client (kein Renderer-seitiges Socket-Wissen).
+   */
+  private isStreamAlive(peer?: I2PPeer): boolean {
+    if (this.activeBackend === 'shared') return true;
+    if (!peer?.samStreamId) return false;
+    if (this.activeBackend === 'plugin') return true;
+    return samService.isStreamOpen(peer.samStreamId);
+  }
+
+  /**
    * Send message to peer
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- message structure varies by type
@@ -706,34 +939,31 @@ class I2PService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- message structure varies by type
   private async sendMessageOrThrow(to: string, message: any): Promise<void> {
     const payload = JSON.stringify(message);
-    const peer = this.peers.get(to);
 
-    const streamStillOpen = peer?.samStreamId != null && (platformService.isAndroidNative() || samService.isStreamOpen(peer.samStreamId));
+    if (this.activeBackend === 'shared') {
+      // Outbox-first: enqueue + sofortiger Drain; Auslieferung folgt via
+      // Delivery-Events (queued→sent→acked, T041).
+      await sharedI2pService.sendPayload(to, payload);
+      return;
+    }
+
+    const peer = this.peers.get(to);
+    const streamStillOpen = peer?.samStreamId != null && this.isStreamAlive(peer);
     if (!peer || peer.status !== 'connected' || !peer.samStreamId || !streamStillOpen) {
       if (peer) {
         peer.status = 'disconnected';
       }
       await this.connectToPeer(to);
       const updatedPeer = this.peers.get(to);
-      if (!updatedPeer?.samStreamId || !(platformService.isAndroidNative() || samService.isStreamOpen(updatedPeer.samStreamId))) {
+      if (!updatedPeer?.samStreamId || !this.isStreamAlive(updatedPeer)) {
         throw new Error('Peer nicht verbunden oder Stream nach Connect nicht offen');
       }
-      if (platformService.isAndroidNative()) {
-        const sent = await i2pPlugin.send(updatedPeer.samStreamId, payload);
-        if (!sent) throw new Error('I2P-Plugin konnte Nachricht nicht senden');
-      } else {
-        await samService.send(updatedPeer.samStreamId, payload);
-      }
+      await this.sendOnStream(updatedPeer.samStreamId, payload);
       return;
     }
 
     try {
-      if (platformService.isAndroidNative()) {
-        const sent = await i2pPlugin.send(peer.samStreamId, payload);
-        if (!sent) throw new Error('I2P-Plugin konnte Nachricht nicht senden');
-      } else {
-        await samService.send(peer.samStreamId, payload);
-      }
+      await this.sendOnStream(peer.samStreamId, payload);
     } catch (error) {
       logger.warn('[I2P] Send failed, attempting reconnect:', error);
       peer.status = 'disconnected';
@@ -741,30 +971,30 @@ class I2PService {
       try {
         await this.connectToPeer(to);
         const reconnectedPeer = this.peers.get(to);
-        if (!reconnectedPeer?.samStreamId || (platformService.isAndroidNative() ? false : !samService.isStreamOpen(reconnectedPeer.samStreamId))) {
+        if (!reconnectedPeer?.samStreamId || !this.isStreamAlive(reconnectedPeer)) {
           throw new Error('Peer nicht verbunden nach Reconnect', { cause: error });
         }
-        if (platformService.isAndroidNative()) {
-          const sent = await i2pPlugin.send(reconnectedPeer.samStreamId, payload);
-          if (!sent) throw new Error('I2P-Plugin konnte Nachricht nicht senden', { cause: error });
-        } else {
-          await samService.send(reconnectedPeer.samStreamId, payload);
-        }
+        await this.sendOnStream(reconnectedPeer.samStreamId, payload);
       } catch (retryError) {
         console.error('[I2P] Failed to send message after reconnect:', retryError);
       }
     }
   }
 
+  /** Einmaliger Stream-Send je Backend (plugin → IPC/nativ, sonst samService). */
+  private async sendOnStream(streamId: number, payload: string): Promise<void> {
+    if (this.activeBackend === 'plugin') {
+      const sent = await i2pPlugin.send(streamId, payload);
+      if (!sent) throw new Error('I2P-Plugin konnte Nachricht nicht senden');
+      return;
+    }
+    await samService.send(streamId, payload);
+  }
+
   /**
    * Send file to peer (chunked over I2P)
    */
   async sendFile(to: string, file: File): Promise<string> {
-    const peer = this.peers.get(to);
-    if (!peer?.samStreamId) {
-      throw new Error('Peer nicht verbunden');
-    }
-
     // Validate file size (max 50MB)
     const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB in bytes
     if (file.size > MAX_FILE_SIZE) {
@@ -775,27 +1005,27 @@ class I2PService {
     const chunkSize = 8192;
     const totalChunks = Math.ceil(file.size / chunkSize);
 
+    const sendPart = async (part: string): Promise<void> => {
+      if (this.activeBackend === 'shared') {
+        await sharedI2pService.sendPayload(to, part);
+        return;
+      }
+      const peer = this.peers.get(to);
+      if (!peer?.samStreamId) {
+        throw new Error('Peer nicht verbunden');
+      }
+      await this.sendOnStream(peer.samStreamId, part);
+    };
+
     // Send file metadata
-    if (platformService.isAndroidNative()) {
-      const sent = await i2pPlugin.send(peer.samStreamId, JSON.stringify({
-        type: 'file-offer',
-        id: fileId,
-        filename: file.name,
-        mimeType: file.type,
-        size: file.size,
-        totalChunks,
-      }));
-      if (!sent) throw new Error('I2P-Plugin konnte Datei-Offer nicht senden');
-    } else {
-      await samService.send(peer.samStreamId, JSON.stringify({
-        type: 'file-offer',
-        id: fileId,
-        filename: file.name,
-        mimeType: file.type,
-        size: file.size,
-        totalChunks,
-      }));
-    }
+    await sendPart(JSON.stringify({
+      type: 'file-offer',
+      id: fileId,
+      filename: file.name,
+      mimeType: file.type,
+      size: file.size,
+      totalChunks,
+    }));
 
     // Send chunks
     for (let i = 0; i < totalChunks; i++) {
@@ -804,24 +1034,13 @@ class I2PService {
       const chunk = file.slice(start, end);
       const arrayBuffer = await chunk.arrayBuffer();
 
-      if (platformService.isAndroidNative()) {
-        const sent = await i2pPlugin.send(peer.samStreamId, JSON.stringify({
-          type: 'file-chunk',
-          id: fileId,
-          chunkIndex: i,
-          totalChunks,
-          data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
-        }));
-        if (!sent) throw new Error('I2P-Plugin konnte Datei-Chunk nicht senden');
-      } else {
-        await samService.send(peer.samStreamId, JSON.stringify({
-          type: 'file-chunk',
-          id: fileId,
-          chunkIndex: i,
-          totalChunks,
-          data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
-        }));
-      }
+      await sendPart(JSON.stringify({
+        type: 'file-chunk',
+        id: fileId,
+        chunkIndex: i,
+        totalChunks,
+        data: uint8ArrayToBase64(new Uint8Array(arrayBuffer)),
+      }));
 
       // Small delay to avoid overwhelming I2P tunnels
       if (i < totalChunks - 1) {
@@ -830,18 +1049,10 @@ class I2PService {
     }
 
     // Send completion
-    if (platformService.isAndroidNative()) {
-      const sent = await i2pPlugin.send(peer.samStreamId, JSON.stringify({
-        type: 'file-complete',
-        id: fileId,
-      }));
-      if (!sent) throw new Error('I2P-Plugin konnte Datei-Completion nicht senden');
-    } else {
-      await samService.send(peer.samStreamId, JSON.stringify({
-        type: 'file-complete',
-        id: fileId,
-      }));
-    }
+    await sendPart(JSON.stringify({
+      type: 'file-complete',
+      id: fileId,
+    }));
 
     return fileId;
   }
@@ -865,6 +1076,21 @@ class I2PService {
 
   offStatusChange(handler: (status: I2PStatus) => void): void {
     this.statusHandlers = this.statusHandlers.filter(h => h !== handler);
+  }
+
+  /** T041: Store-Anbindung queued→sent→acked (AppContext registriert hier). */
+  onDelivery(handler: (info: I2PDeliveryInfo) => void): void {
+    this.deliveryHandlers.push(handler);
+  }
+
+  offDelivery(handler: (info: I2PDeliveryInfo) => void): void {
+    this.deliveryHandlers = this.deliveryHandlers.filter(h => h !== handler);
+  }
+
+  private emitDelivery(info: I2PDeliveryInfo): void {
+    for (const handler of [...this.deliveryHandlers]) {
+      handler(info);
+    }
   }
 
   private setupSAMListeners(): void {
@@ -903,15 +1129,15 @@ class I2PService {
   private startTunnelCheck(): void {
     // Stop any existing check
     this.stopTunnelCheck();
-    
+
     // Check every 5 seconds for up to 2 minutes
     let attempts = 0;
     const maxAttempts = 24; // 2 minutes
-    
+
     this.tunnelCheckInterval = setInterval(async () => {
       attempts++;
       const ready = await this.checkTunnelsReady();
-      
+
       if (ready) {
         logger.log('[I2P] Tunnels ready, LeaseSet published');
         this.currentStatus.leasesetPublished = true;
@@ -923,7 +1149,7 @@ class I2PService {
       }
     }, 5000);
   }
-  
+
   private stopTunnelCheck(): void {
     if (this.tunnelCheckInterval) {
       clearInterval(this.tunnelCheckInterval);
@@ -940,23 +1166,23 @@ class I2PService {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
       });
-      
+
       if (!response.ok) return false;
-      
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const data = await response.json() as Record<string, any>;
-      
+
       // Check if we have any inbound tunnels with 'established' status
       const inboundTunnels = data.inbound || [];
       const hasEstablishedInbound = inboundTunnels.some(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (t: any) => t.status === 'established' || t.status === 'building'
       );
-      
+
       // Also check local destinations (SAM sessions should appear here)
       const localDests = data.destinations || [];
       const hasLocalDestination = localDests.length > 0;
-      
+
       return hasEstablishedInbound && hasLocalDestination;
     } catch {
       // If we can't reach the API, assume we're in a restricted environment
@@ -974,6 +1200,8 @@ class I2PService {
   }
 
   disconnectPeer(b32Address: string): void {
+    // shared-i2p: Kontakt-Verbindung bleibt bestehen (FR-003) — nur der
+    // Renderer-Peer-Eintrag wird gelöst; der Client verwaltet Streams selbst.
     this.peers.delete(b32Address);
   }
 
@@ -983,7 +1211,7 @@ class I2PService {
       .map(([addr]) => addr);
   }
 
-  exportIdentity(): { publicKey: string; privateKey: string; b32Address: string; samDestination?: string } | null {
+  exportIdentity(): { publicKey: string; privateKey: string; b32Address: string; samDestination?: string; samDestinationPub?: string } | null {
     if (!this.identity) return null;
     // CAUTION: exports private key material. Caller must handle securely.
     return {
@@ -991,6 +1219,7 @@ class I2PService {
       privateKey: uint8ArrayToBase64(this.identity.privateKey),
       b32Address: this.identity.b32Address,
       samDestination: this.identity.samDestination,
+      samDestinationPub: this.identity.samDestinationPub,
     };
   }
 
@@ -999,14 +1228,19 @@ class I2PService {
       // Zero private key bytes before dropping reference
       this.identity.privateKey.fill(0);
     }
+    const wasShared = this.activeBackend === 'shared';
     this.identity = null;
     this.peers.clear();
+    this.activeBackend = 'sambridge';
     samService.shutdown();
+    if (wasShared) {
+      void sharedI2pService.stop().catch(error => logger.warn('[I2P] shared-i2p stop failed:', error));
+    }
     if (platformService.isAndroidNative()) {
       void i2pPlugin.disconnect().catch(error => logger.warn('[I2P] Plugin disconnect failed:', error));
     }
     // Electron Desktop path: tear down IPC listeners + ask main to close
-    // the I2CP session. Order matters — unsubscribe first so we don't
+    // the transport session. Order matters — unsubscribe first so we don't
     // observe a half-torn-down session.
     this.clearElectronI2pListeners();
     const electronI2p = getElectronI2P();

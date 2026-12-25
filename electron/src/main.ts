@@ -3,6 +3,7 @@ import { join, normalize } from 'path';
 import { existsSync } from 'fs';
 import { autoUpdater } from 'electron-updater';
 import { I2PPlugin } from './i2p/i2p-plugin';
+import { SamSharedPlugin } from './i2p/sam-shared';
 import {
   I2P_EVENT_NAMES,
   parseCloseOpts,
@@ -64,7 +65,7 @@ if (!existsSync(indexHtmlPath)) {
   console.log('[Main] index.html found at:', indexHtmlPath);
 }
 
-// ─── Window ───────────────────────────────────────────────────────────────────
+// ─── Window ─────────────────────────────────────────────────────────────────
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -114,33 +115,57 @@ function createWindow(): void {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-// ─── I2P Initialization ───────────────────────────────────────────────────────
+// ─── I2P Initialization ───────────────────────────────────────────────────
 
 /**
- * I2CP endpoint of the locally-installed I2P router. SecuChat attaches to an
- * existing router rather than bundling one; 7654 is the I2CP default for both
- * Java I2P and i2pd.
+ * I2P transport endpoint of the locally-installed router. Spec 001 / T023:
+ * the ACTIVE backend is the shared SAM v3.1 client (`packages/shared-i2p`,
+ * SAM listens on 7656). The legacy Java-I2CP path (7654) stays available as
+ * fallback via `SECUCHAT_I2P_BACKEND=i2cp` until T050 removes it — see the
+ * constitution (Art. VI) and spec 001 tasks.md.
  */
-const I2CP_HOST = '127.0.0.1';
+const I2P_HOST = '127.0.0.1';
+/** Historic renderer-side default (I2CP). The SAM backend maps 7654 → 7656. */
 const I2CP_PORT = 7654;
 const I2CP_NICKNAME = 'SecuChat';
+const SAM_PORT = 7656;
 
 /**
- * Probe for a local I2P router and, if present, open the I2CP session.
+ * I2P backend selection (Spec 001 / T023).
  *
- * Unlike the previous i2pd-based flow, SecuChat no longer spawns or bundles a
- * router: it attaches to an externally-managed Java I2P instance on
- * 127.0.0.1:7654 (installed via electron/scripts/setup-i2p.{sh,ps1}). The
- * cheap `isI2pAvailable()` TCP probe runs first so a missing router yields a
- * fast, actionable error instead of an I2CP handshake timeout.
+ * Default `sam` — the ONE shared wire implementation (Verfassung Art. II).
+ * `SECUCHAT_I2P_BACKEND=i2cp` reactivates the legacy I2CP implementation as
+ * fallback (wird mit T050 entfernt, sobald der Interop-Job aus Spec 003 grün
+ * ist).
+ */
+const I2P_BACKEND: 'sam' | 'i2cp' =
+  process.env.SECUCHAT_I2P_BACKEND === 'i2cp' ? 'i2cp' : 'sam';
+
+/**
+ * Both backends expose the identical surface used below (start/connectTo/
+ * acceptIncoming/send/close/disconnect/getB32Address/isI2pAvailable + the
+ * onI2p* event registrations) — the union is callable without casts.
+ */
+function getI2pBackend(): SamSharedPlugin | I2PPlugin {
+  return I2P_BACKEND === 'sam' ? SamSharedPlugin.getInstance() : I2PPlugin.getInstance();
+}
+
+/**
+ * Probe for a local I2P router and, if present, open the transport session.
+ *
+ * SAM backend: cheap TCP probe against the router's SAM port (7656) with the
+ * retry schedule in SamSharedPlugin, then `start()` (shared client: HELLO →
+ * DEST/SESSION → Accept-Loop). Legacy I2CP backend: probe + I2CP session on
+ * 7654 (unchanged semantics).
  */
 async function initializeI2P(): Promise<boolean> {
-  console.log('[Main] Probing I2P router availability...');
-  const plugin = I2PPlugin.getInstance();
+  const backendLabel = I2P_BACKEND === 'sam' ? `SAM (${SAM_PORT})` : `I2CP (${I2CP_PORT})`;
+  console.log(`[Main] Probing I2P router availability (${backendLabel})...`);
+  const plugin = getI2pBackend();
 
   const { available } = await plugin.isI2pAvailable();
   if (!available) {
-    console.warn('[Main] I2P router not available on 127.0.0.1:7654');
+    console.warn(`[Main] I2P router not available on ${I2P_HOST}:${I2P_BACKEND === 'sam' ? SAM_PORT : I2CP_PORT}`);
     i2pStatus.isRunning = false;
     i2pStatus.isReady = false;
     i2pStatus.error = 'I2P-Router nicht erreichbar. Installiere Java I2P via setup-i2p.sh/ps1';
@@ -149,7 +174,7 @@ async function initializeI2P(): Promise<boolean> {
   }
 
   try {
-    const { b32Address } = await plugin.start({ host: I2CP_HOST, port: I2CP_PORT, nickname: I2CP_NICKNAME });
+    const { b32Address } = await plugin.start({ host: I2P_HOST, port: I2CP_PORT, nickname: I2CP_NICKNAME });
     i2pStatus.isRunning = true;
     i2pStatus.isReady = true;
     i2pStatus.error = null;
@@ -166,7 +191,7 @@ async function initializeI2P(): Promise<boolean> {
   }
 }
 
-// ─── App lifecycle ────────────────────────────────────────────────────────────
+// ─── App lifecycle ────────────────────────────────────────────────────────
 
 // Ensure userData is in a persistent location (not temp/portable mode)
 const userDataPath = join(app.getPath('appData'), 'SecuChat');
@@ -176,6 +201,7 @@ console.log('[Main] App path:', app.getAppPath());
 console.log('[Main] Exec path:', process.execPath);
 console.log('[Main] isPackaged:', app.isPackaged);
 console.log('[Main] CWD:', process.cwd());
+console.log('[Main] I2P backend:', I2P_BACKEND);
 
 app.whenReady().then(async () => {
   console.log('[Main] App ready, starting services...');
@@ -198,14 +224,15 @@ app.whenReady().then(async () => {
   if (!i2pSuccess) {
     const isWindows = process.platform === 'win32';
     const setupScript = isWindows ? 'electron\\scripts\\setup-i2p.ps1' : 'electron/scripts/setup-i2p.sh';
+    const activePort = I2P_BACKEND === 'sam' ? SAM_PORT : I2CP_PORT;
     const detailMsg =
       'SecuChat will start, but I2P connectivity will not work until a router is reachable.\n\n' +
-      `SecuChat connects to an I2P router's I2CP port on ${I2CP_HOST}:${I2CP_PORT}. ` +
-      'It does not bundle or start a router itself.\n\n' +
+      `SecuChat connects to an I2P router port on ${I2P_HOST}:${activePort} ` +
+      `(backend: ${I2P_BACKEND === 'sam' ? 'SAM v3.1' : 'I2CP'}). It does not bundle or start a router itself.\n\n` +
       'Try:\n' +
       `1. Install a router with ${setupScript}\n` +
       '2. Make sure the router is running and fully started\n' +
-      `3. Confirm I2CP is enabled and listening on ${I2CP_HOST}:${I2CP_PORT}\n\n` +
+      `3. Confirm SAM is enabled and listening on ${I2P_HOST}:${activePort}\n\n` +
       `Details: ${i2pStatus.error ?? 'unknown error'}`;
 
     const result = await dialog.showMessageBox({
@@ -243,14 +270,14 @@ app.whenReady().then(async () => {
 });
 
 /**
- * Tear down the I2CP session. Safe to call repeatedly: `window-all-closed`
- * and `before-quit` both fire during a normal quit, and `I2PPlugin.disconnect`
- * no-ops once `socketManager` is null. Errors are logged rather than thrown so
+ * Tear down the I2P session. Safe to call repeatedly: `window-all-closed`
+ * and `before-quit` both fire during a normal quit, and both backends'
+ * `disconnect` no-op once torn down. Errors are logged rather than thrown so
  * a failed teardown cannot block app exit.
  */
 async function shutdownI2P(): Promise<void> {
   try {
-    await I2PPlugin.getInstance().disconnect();
+    await getI2pBackend().disconnect();
   } catch (error) {
     console.error('[Main] I2P disconnect failed:', error);
   }
@@ -269,7 +296,7 @@ app.on('before-quit', async () => {
   await shutdownI2P();
 });
 
-// ─── Auto-Updater ─────────────────────────────────────────────────────────────
+// ─── Auto-Updater ─────────────────────────────────────────────────────────
 
 // Note: Updates are verified via SHA-512 hash from latest.yml by electron-updater.
 // For full security, code signing should be enabled to ensure latest.yml itself
@@ -329,7 +356,7 @@ autoUpdater.on('update-not-available', () => {
 });
 
 autoUpdater.on('error', (err) => {
-  // Ignore 404 errors - means no update is available or release doesn't have latest.yml yet
+  // Ignore 404 errors - means no update is available or release doesn't have latest.yml
   const message = err.message || '';
   if (message.includes('404') || message.includes('latest.yml')) {
     console.log('[Auto-Update] No update channel available (404)');
@@ -385,7 +412,7 @@ ipcMain.handle('update:install', () => {
   autoUpdater.quitAndInstall();
 });
 
-// ─── I2P IPC ─────────────────────────────────────────────────────────────────
+// ─── I2P IPC ─────────────────────────────────────────────────────────────
 //
 // One handler per channel in `ALLOWED_I2P_CHANNELS` (electron/src/preload.ts).
 // The preload allowlist gates *which* channel a renderer may invoke; the
@@ -396,13 +423,17 @@ ipcMain.handle('update:install', () => {
 // A validator throwing inside an `ipcMain.handle` callback rejects the
 // renderer's promise, surfacing as a normal Error at the `i2pInvoke` call site.
 //
-// NOTE: the legacy `i2p:status` and `i2p:restart` handlers were removed here.
+// The handlers target the ACTIVE backend (Spec 001: shared-i2p SAM default,
+// I2CP fallback behind SECUCHAT_I2P_BACKEND=i2cp). Both expose the identical
+// method surface.
+//
+// NOTE: the legacy `i2p:status` and `i2p:restart` handlers were removed.
 // Both were i2pd-era and unreachable — neither appears in the preload
 // allowlist (so `i2pInvoke` rejects them) and a repo-wide grep found no
 // callers. Status is now *pushed* on `i2p:event:i2pStatus` instead. Restoring
 // a pull-based status query would need a preload allowlist entry as well.
 
-const i2pPlugin = I2PPlugin.getInstance();
+const i2pPlugin = getI2pBackend();
 
 ipcMain.handle('i2p:start', (_event, opts: unknown) => i2pPlugin.start(parseStartOpts(opts)));
 ipcMain.handle('i2p:connectTo', (_event, opts: unknown) => i2pPlugin.connectTo(parseConnectToOpts(opts)));
@@ -424,10 +455,8 @@ function broadcastI2pEvent(eventName: I2PEventName, data: unknown): void {
 /**
  * Bridge one plugin event channel onto the IPC bus.
  *
- * `subscribe` is the plugin's own `onI2pXxx` method, so `T` is inferred from
- * that method's callback signature — no cast and no dynamic `plugin[...]`
- * indexing, which means renaming a plugin method is a compile error here
- * rather than a silent runtime no-op.
+ * `subscribe` is the backend's own `onI2pXxx` method — both backends expose
+ * identical signatures, so `T` is inferred cleanly from the method parameter.
  */
 function forwardI2pEvent<T>(eventName: I2PEventName, subscribe: (cb: (data: T) => void) => () => void): void {
   subscribe((data) => broadcastI2pEvent(eventName, data));
@@ -436,6 +465,10 @@ function forwardI2pEvent<T>(eventName: I2PEventName, subscribe: (cb: (data: T) =
 /**
  * Registering as a `Record<I2PEventName, …>` makes coverage exhaustive: adding
  * a name to `I2P_EVENT_NAMES` without wiring it here fails the type check.
+ *
+ * `i2pDelivery` (T041: queued→sent→acked) ist kein I2PEventName — es wird vom
+ * SAM-Backend zusätzlich emittiert und separat geforwardet (siehe unten),
+ * damit der Renderer-Store Statusübergänge ohne Polling mitbekommt.
  */
 function registerI2pEventForwarding(): void {
   const forwarders: Record<I2PEventName, () => void> = {
@@ -446,6 +479,19 @@ function registerI2pEventForwarding(): void {
   };
   for (const eventName of I2P_EVENT_NAMES) {
     forwarders[eventName]();
+  }
+
+  // T041 (nur SAM-Backend): Delivery-Events des shared Clients an alle
+  // Renderer forwarden — eigenes Channel-Prefix, kein I2PEventName.
+  // Das I2CP-Legacy-Backend hat dieses Event nicht.
+  const shared = i2pPlugin as SamSharedPlugin;
+  if (I2P_BACKEND === 'sam' && typeof shared.onI2pDelivery === 'function') {
+    shared.onI2pDelivery((data) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.isDestroyed()) continue;
+        win.webContents.send('i2p:event:i2pDelivery', data);
+      }
+    });
   }
 }
 
@@ -470,7 +516,7 @@ app.whenReady().then(() => {
   }, 5000);
 });
 
-// ─── Error Handling ───────────────────────────────────────────────────────────
+// ─── Error Handling ───────────────────────────────────────────────────────
 
 process.on('uncaughtException', (error) => {
   console.error('[Main] Uncaught exception:', error);

@@ -42,13 +42,13 @@ const ALLOWED_STORAGE_CHANNELS: ReadonlySet<string> = new Set([
   'storage:getSettings',
   'storage:saveSecuritySettings',
   'storage:getSecuritySettings',
-  // Device operations
+  // Device operations (multi-device sync)
   'storage:saveDevice',
   'storage:getDevice',
   'storage:getDeviceByI2p',
   'storage:getAllDevices',
   'storage:deleteDevice',
-  // Backup operations
+  // Backup and restore
   'storage:createBackup',
   'storage:restoreBackup',
   'storage:clearAllData',
@@ -56,20 +56,23 @@ const ALLOWED_STORAGE_CHANNELS: ReadonlySet<string> = new Set([
 
 /**
  * Allowed IPC channels for I2P operations.
- * MUST mirror the public methods on `I2PPlugin` (electron/src/i2p/i2p-plugin.ts).
- * If you add a public method to `I2PPlugin` that the renderer should be able
- * to call, add the corresponding `i2p:<method>` channel here AND register
- * an `ipcMain.handle(...)` in main.ts (Task 9).
+ * MUST mirror the public methods on the active I2P backend — Spec 001/T023:
+ * default `SamSharedPlugin` (electron/src/i2p/sam-shared.ts, shared-i2p SAM
+ * client), fallback `I2PPlugin` (electron/src/i2p/i2p-plugin.ts, legacy I2CP;
+ * `SECUCHAT_I2P_BACKEND=i2cp`). Both expose the identical method surface.
+ * If you add a public method that the renderer should be able to call, add
+ * the corresponding `i2p:<method>` channel here AND register an
+ * `ipcMain.handle(...)` in main.ts.
  *
  * Currently allowed:
- *   - start            : bootstrap an I2CP session against the local i2pd
- *   - connectTo        : open an outbound stream to a base64 destination
+ *   - start            : bootstrap a transport session against the local router
+ *   - connectTo        : open an outbound stream to a b32/b64 destination
  *   - acceptIncoming   : no-op (accept loop runs as background task)
- *   - send             : write UTF-8 data to an open stream
+ *   - send             : write UTF-8 payload to an open stream
  *   - close            : close an open stream
- *   - disconnect       : tear down the I2CP session
+ *   - disconnect       : tear down the session
  *   - getB32Address    : return the local destination as b32
- *   - isAvailable      : TCP probe to the I2P router's I2CP port
+ *   - isAvailable      : TCP probe to the I2P router port
  */
 const ALLOWED_I2P_CHANNELS: ReadonlySet<string> = new Set([
   'i2p:start',
@@ -84,10 +87,20 @@ const ALLOWED_I2P_CHANNELS: ReadonlySet<string> = new Set([
 
 /**
  * I2P event names that the renderer is allowed to subscribe to.
- * MUST mirror the event channels emitted by `I2PPlugin` (i2p-plugin.ts).
+ * MUST mirror the event channels emitted by the active backend.
  * Channel wire format: `i2p:event:<eventName>`.
+ *
+ * `i2pDelivery` (T041) wird nur vom SAM-Backend (shared-i2p) emittiert:
+ * `{ msgId, envelopeId, state: 'sent' | 'acked' | 'failed' }` — Korrelation
+ * für queued→sent→acked im Renderer-Store.
  */
-const I2P_EVENTS = ['i2pStatus', 'i2pMessage', 'i2pStreamConnected', 'i2pStreamClosed'] as const;
+const I2P_EVENTS = [
+  'i2pStatus',
+  'i2pMessage',
+  'i2pStreamConnected',
+  'i2pStreamClosed',
+  'i2pDelivery',
+] as const;
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,

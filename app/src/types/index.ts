@@ -12,6 +12,7 @@ export interface User {
   i2pPublicKey?: string;  // Base64 encoded Ed25519 public key
   i2pPrivateKey?: string;  // Base64 encoded Ed25519 private key
   i2pSamDestination?: string;  // SAM destination for I2P (base64)
+  i2pSamDestinationPub?: string;  // öffentliche SAM-Destination (b64) — Capacitor-Restore, Spec 001 T022
   createdAt: string;
 }
 

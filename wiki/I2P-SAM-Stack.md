@@ -1,6 +1,37 @@
 # I2P / SAM Stack
 
-This page documents the I2P integration in detail: the SAM v3.1 protocol, the WebSocket proxy, the native Android path, and how the service layers work together.
+This page documents the I2P integration in detail: the unified SAM v3.1 client (Spec 001), the platform adapters, the WebSocket proxy, the native Android path, and how the service layers work together.
+
+## Unified SAM Client — `packages/shared-i2p` (Spec 001, Zielarchitektur)
+
+Seit Spec 001 existiert **genau eine** SAM-v3.1-Wire-Implementierung: das TypeScript-Paket `packages/shared-i2p`. Android und Desktop verwenden denselben Client (`SamClient`) über einen plattformgerechten Adapter (Verfassung Art. II — Protokoll-Parität):
+
+```
+┌──────────────────────────────────────────────────────────┐
+│        SamClient  (packages/shared-i2p)                   │
+│  Session-Lifecycle · Backoff-Reconnect (1→60 s, gedeckelt)│
+│  Outbox (idempotent je msg.id) · NDJSON-Framing            │
+│  msg/ack-Loop (< 10 s SLA) · Kontakt-Stream-Cache          │
+├──────────────────────────────────────────────────────────┤
+│  SamTransport-Contract (der einzige Plattform-Grenzpunkt)  │
+│   ├─ line-transport ← node-adapter   (Electron: net→7656) │
+│   ├─ line-transport ← ws-adapter     (Web/PWA: sam-proxy) │
+│   └─ capacitor-adapter              (Android: Plugin „SAM")│
+├──────────────────────────────────────────────────────────┤
+│      lokaler I2P-Router (i2pd / I2P-Android, SAM v3.1)    │
+└──────────────────────────────────────────────────────────┘
+```
+
+Eigenschaften des geteilten Stacks:
+
+- **Wire-Code nur einmal**: `HELLO VERSION`, `DEST GENERATE (SIGNATURE_TYPE=7)`, `SESSION CREATE STYLE=STREAM` (`i2cp.leaseSetEncType=6,4`), `NAMING LOOKUP`, `STREAM CONNECT/ACCEPT` — ausschließlich in `src/sam/*`. Kein I2CP-Neucode (Art. II).
+- **NDJSON-Framing**: `{"v":1,"type":"hello"|"msg"|"ack"|"ping"|"pong","id","ts","body"}` pro `\n`-Zeile; Parser hält Split/Merge über TCP-Segmente und toleriert `\r\n`.
+- **Ack in-band**: jede eingehende `msg` wird unmittelbar mit einem `ack` (gleiche `id`) über denselben Stream beantwortet — SLA < 10 s.
+- **Reconnect**: gedeckelter Backoff 1→2→4→8→15→30→60 s ±20 % Jitter (Recovery ≤ 65 s Worst Case), 5-s-Poll im Zustand `offline`, idempotente Outbox (Replay genau einmal je `msg.id`).
+- **i2pd-Besonderheiten**: Client cappt SAM auf 3.1 (keine 3.2/3.3-Optionen), `publishLeaseSet()` nach `SESSION CREATE` (Loopback-CONNECT), b32-Normalisierung wie in `samNative.ts`.
+- **Tests**: dieselbe Wire-Suite läuft gegen vier Umgebungen — In-Memory-Sockets, echter TCP-Loopback (Node-Adapter), natives-Plugin-Mock (Capacitor-Adapter) und eine WebSocket-Bridge mit sam-proxy-Semantik (WS-Adapter). `cd packages/shared-i2p && npm test`.
+
+Während der Migration läuft der Desktop parallel weiter: die I2CP-Pfade (`electron/src/i2p/i2cp-*.ts`, `streaming-protocol.ts`) bleiben bis zum grünen Interop-Job (Spec 003) hinter Feature-Flags bestehen und werden danach entfernt (FR-008, T050).
 
 ## Two Paths to I2P
 
@@ -8,7 +39,7 @@ SecuChat connects to i2pd's SAM API through one of two paths depending on the pl
 
 ### Browser & Electron — WebSocket Proxy
 
-Browsers cannot open raw TCP connections. The sam-proxy (`sam-proxy/proxy.mjs`) bridges this gap by accepting WebSocket connections and forwarding bytes to i2pd's SAM port.
+Browsers cannot open raw TCP connections. The sam-proxy bridges this gap by accepting WebSocket connections and forwarding bytes to i2pd's SAM port.
 
 ```
 Browser/Electron  ←→  sam-proxy  ←→  i2pd SAM (TCP 7656)
@@ -30,7 +61,7 @@ This is more efficient and avoids the need for a local Node.js process on Androi
 
 ## SAM v3.1 Protocol Flow
 
-`samService` (`services/i2pSam.ts`) implements the full SAM v3.1 handshake.
+`samService` (`services/i2pSam.ts`) implements the full SAM v3.1 handshake. *(Legacy-Pfad vor Spec 001 — der geteilte Stack in `packages/shared-i2p` folgt derselben Sequenz.)*
 
 ### Session establishment (main socket)
 
@@ -65,7 +96,7 @@ Timeout for STREAM CONNECT is 60 seconds (I2P tunnel builds can take 30–60 s o
 
 ### Retry logic
 
-`connectTo()` retries up to 3 times on `LeaseSet not found` / `CANT_REACH_PEER` errors, with 10 s / 20 s / 30 s waits between attempts.
+`connectTo()` retries up to 3 times on `LeaseSet not found` / `CANT_REACH_PEER` errors, with 10 s / 20 s / 30 s waits between attempts. *(Der geteilte `SamClient` baut stattdessen auf gedeckeltem Backoff und Outbox-Replay — keine Connect-Stürme.)*
 
 ### Incoming streams
 
@@ -83,11 +114,11 @@ An I2P `.b32.i2p` address is derived from the SAM destination public key:
 b32address = base32(SHA-256(destination_bytes)) + ".b32.i2p"
 ```
 
-I2P uses a modified Base64 alphabet (`-` instead of `+`, `~` instead of `/`). `computeB32Address()` in `samService` normalises this before hashing.
+I2P uses a modified Base64 alphabet (`-` instead of `+`, `~` instead of `/`). `computeB32Address()` in `samService` — und im geteilten Paket `destB64ToB32()` in `packages/shared-i2p` — normalisiert das vor dem Hashen.
 
 ## i2pService — High-Level API
 
-`i2pService` (`services/i2p.ts`) sits on top of `samService` and provides the application-facing API.
+`i2pService` (`services/i2p.ts`) sits on top of `samService` and provides the application-facing API. *(Nach der Spec-001-Migration ruft sie den `SamClient` aus `packages/shared-i2p` auf.)*
 
 ### Identity
 
@@ -117,7 +148,7 @@ Files are sent as a sequence of JSON messages:
 
 After `SESSION CREATE`, `i2pService` polls the i2pd web console at `http://127.0.0.1:7070/?page=i2p_tunnels_json` every 5 seconds (up to 2 minutes) to detect when inbound tunnels are established. When `leasesetPublished` becomes `true`, the header dot turns green.
 
-If the web console is unreachable (e.g., it's disabled), the check falls back to SAM connected status.
+If the web console is unreachable (e.g., it's disabled), the check falls back to SAM connected status. Der geteilte Client erzwingt zusätzlich `publishLeaseSet()` direkt nach `SESSION CREATE`, damit auch passive Peers (die nie selbst verbinden) auffindbar sind.
 
 ## SAM Proxy Security
 
@@ -137,8 +168,10 @@ The Electron app bundles i2pd as an `extraResource`. On launch, the Electron mai
 
 | File | Description |
 |------|-------------|
+| `packages/shared-i2p/` | **Geteilter SAM-v3.1-Client (Spec 001)** — Wire-Code, Framing, Lifecycle, Outbox, Acks |
+| `packages/shared-i2p/README.md` | Architektur, Adapter-Auswahl, Integrationsanleitung |
 | `sam-proxy/proxy.mjs` | Node.js WebSocket-to-TCP bridge (with auth/rate limiting) |
-| `app/src/services/i2pSam.ts` | SAM v3.1 protocol client |
+| `app/src/services/i2pSam.ts` | SAM v3.1 protocol client (Legacy-Pfad Web/PWA) |
 | `app/src/services/i2p.ts` | High-level I2P API (identity, peers, send/receive, accept loop) |
-| `app/src/services/samNative.ts` | Native SAM plugin for Android (direct TCP) |
+| `app/src/services/samNative.ts` | Native SAM plugin bridge for Android (direct TCP) |
 | `app/src/utils/base32.ts` | RFC 4648 Base32 + base64 helpers |

@@ -1,15 +1,18 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "CommonJS",
-    "moduleResolution": "node",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "sourceMap": false,
-    "ignoreDeprecations": "6.0"
+    "paths": {
+      "@secuchat/shared-i2p": ["../packages/shared-i2p/dist/index.d.ts"],
+      "@secuchat/shared-i2p/adapters/node": ["../packages/shared-i2p/dist/adapters/node-adapter.d.ts"]
+    }
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]

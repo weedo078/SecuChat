@@ -5,20 +5,22 @@ SecuChat routes all traffic through the [I2P](https://geti2p.net/) anonymous net
 ## Architecture
 
 ```
-Browser (PWA)           Android               Desktop (Electron)
-    │ WS :7657            │ TCP :7656           │ WS :7657 (bundled)
-    ▼                     ▼                     ▼
-sam-proxy              samNative            bundled sam-proxy
-    │ TCP :7656           │ I2CP :7654          │ TCP :7656
-    ▼                     ▼                     ▼
-i2pd                  Java I2P              bundled i2pd
-    │                     │                     │
-    ▼                     ▼                     ▼
+Browser (PWA)           Android                     Desktop (Electron)
+    │ WS :7657            │ TCP :7656                  │ WS :7657 (bundled)
+    ▼                     ▼                            ▼
+sam-proxy              shared-i2p                   bundled sam-proxy
+    │ TCP :7656           │ SAM (Plugin „SAM")          │ TCP :7656
+    ▼                     ▼                            ▼
+i2pd                  Router-App (i2pd-android      bundled i2pd
+    │                     oder I2P-Android ≥ 2.14)      │
+    ▼                     │                             ▼
                  I2P network
 ```
 
+Alle drei Wege nutzen denselben geteilten SAM-v3.1-Client (`packages/shared-i2p`, Spec 001). **Android benötigt zwingend eine externe Router-App mit aktiviertem SAM** — kein eingebetteter Router, kein I2CP (Spec 001, FR-006).
+
 ### Browser PWA — You need both i2pd and sam-proxy running manually
-### Android — Install Java I2P from the Play Store, app connects natively via I2CP (no proxy needed)
+### Android — Install a router app (i2pd-android ≥ 3.0 or I2P-Android ≥ 2.14) and enable SAM
 ### Desktop — i2pd and SAM proxy are bundled, started automatically
 
 ---
@@ -55,19 +57,19 @@ Download the installer from the [i2pd releases page](https://github.com/PurpleI2
 
 ### Android
 
-Install **Java I2P** (`net.i2p.android`) from the [Google Play Store](https://play.google.com/store/apps/details?id=net.i2p.android).
+Install one of the supported router apps:
+
+- **i2pd-android ≥ 3.0** ([F-Droid](https://f-droid.org/packages/ru.i2pd.app/)) — SAM in der App-Konfiguration aktivieren.
+- **I2P-Android ≥ 2.14** ([Google Play Store](https://play.google.com/store/apps/details?id=net.i2p.android)) — SAM-Toggle für Drittanbieter-Apps aktivieren (Router-Restart nötig).
 
 After installation:
 
-1. Open Java I2P — on first launch, set the language (e.g. English).
-2. Go to **Settings → Advanced** and enable the **I2CP** toggle.
-3. Go to **Settings → Bandwidth and Network**:
-   - Enable "Activate on boot".
-   - Set upload and download bandwidth to **Maximum**.
-   - Enable **UPnP**.
-4. Start Java I2P (long-press to start) and return to SecuChat.
+1. Open the router app.
+2. Enable **SAM** (i2pd-android: App-Settings → SAM-Port 7656; I2P-Android: Settings → Advanced → SAM toggle).
+3. Enable "Activate on boot" and set bandwidth to **Maximum**.
+4. Start the router and return to SecuChat.
 
-SecuChat will automatically connect via I2CP on port 7654; the SAM plugin then talks to port 7656.
+SecuChat verbindet sich über das native „SAM“-Plugin direkt mit TCP-Port **7656** (Spec 001: geteilter SAM-Client statt I2CP).
 
 ---
 
@@ -80,7 +82,7 @@ Edit your i2pd configuration file:
 | Linux | `/etc/i2pd/i2pd.conf` |
 | macOS (Homebrew) | `/usr/local/etc/i2pd/i2pd.conf` |
 | Windows | `%APPDATA%\i2pd\i2pd.conf` |
-| Android | Java I2P app → Settings → Advanced → I2CP |
+| Android | Router-App → i2pd-android: SAM-Option in der App; I2P-Android: Settings → Advanced → SAM |
 
 Add or uncomment:
 
@@ -90,6 +92,8 @@ enabled = true
 address = 127.0.0.1
 port = 7656
 ```
+
+**Ohne aktiviertes SAM zeigt SecuChat einen eigenen, unterscheidbaren Fehlerzustand „Router offline / SAM deaktiviert"** (Spec 001 Edge Case; Detail-UX folgt in Spec 005).
 
 ---
 
@@ -103,16 +107,16 @@ sudo systemctl enable --now i2pd
 i2pd --sam.enabled=true --sam.address=127.0.0.1 --sam.port=7656
 
 # Android
-Open the Java I2P app and long-press to start
+Open the router app and start it (i2pd-android: play button; I2P-Android: long-press)
 ```
 
-**First start:** i2pd needs 5–10 minutes to integrate into the I2P network and build inbound tunnels. Subsequent starts are much faster.
+**First start:** i2pd needs 5–10 minutes to integrate into the I2P network and build inbound tunnels. Subsequent starts are much faster. SecuChat zeigt währenddessen den Status `initializing` und danach `ready`.
 
 ---
 
 ## Step 4 — Start the SAM proxy
 
-The proxy ships with SecuChat in `sam-proxy/`.
+The proxy ships with SecuChat in `sam-proxy/`. *(Nur für Browser/PWA nötig — Android (natives Plugin) und Desktop (gebündelter Proxy) brauchen ihn nicht.)*
 
 ```bash
 cd sam-proxy
@@ -137,35 +141,30 @@ A green indicator means the connection is working. A yellow indicator means SAM 
 
 ## Android Setup
 
-Android connects to Java I2P natively via the SAM plugin — no WebSocket proxy needed.
+Android verbindet sich über das native „SAM“-Plugin direkt mit der Router-App — kein WebSocket-Proxy, kein I2CP (Spec 001, FR-006).
 
-### Step 1 — Install Java I2P
+### Step 1 — Router-App installieren
 
-Install **Java I2P** (`net.i2p.android`) from the [Google Play Store](https://play.google.com/store/apps/details?id=net.i2p.android).
+**i2pd-android ≥ 3.0** (F-Droid) oder **I2P-Android ≥ 2.14** (Play Store) installieren.
 
-### Step 2 — Set language (first launch)
+### Step 2 — SAM aktivieren
 
-On first launch, Java I2P asks you to pick a language (e.g. English). Make your selection; this is a one-time step.
+- **i2pd-android**: App öffnen → Einstellungen → **SAM** aktivieren (Port 7656).
+- **I2P-Android**: Settings → Advanced → **SAM-Toggle** aktivieren (Router danach neu starten — der Toggle erfordert einen Restart).
 
-### Step 3 — Enable I2CP
+### Step 3 — Bandwidth and network
 
-In Java I2P, go to **Settings → Advanced** and enable the **I2CP** toggle. SecuChat uses I2CP on port `7654` to talk to the Java I2P router.
+- **"Activate on boot"** aktivieren, damit der Router mit dem Gerät startet.
+- **Upload/Download-Bandbreite auf Maximum** (oder das höchste Profil des Tarifs).
+- **UPnP** aktivieren, damit eingehende Tunnel ohne Port-Forwarding entstehen.
 
-### Step 4 — Configure bandwidth and network
+### Step 4 — Router starten
 
-In **Settings → Bandwidth and Network**:
+Router-App starten und 5–10 Minuten für die erste Integration ins I2P-Netz einplanen.
 
-- Enable **"Activate on boot"** so Java I2P starts automatically with the device.
-- Set **upload and download bandwidth** to **Maximum** (or the highest profile your plan supports).
-- Enable **UPnP** so inbound tunnels can be established without manual port forwarding.
+### Step 5 — Use SecuChat
 
-### Step 5 — Start Java I2P
-
-Start Java I2P by **long-pressing** the router entry in the app. Wait 5–10 minutes for the first integration into the I2P network.
-
-### Step 6 — Use SecuChat
-
-Open SecuChat. The app connects to Java I2P directly via the native SAM plugin (talking to I2CP on port 7654, then SAM on port 7656). No additional configuration needed.
+Open SecuChat. The app connects directly via the native SAM plugin (TCP 7656). No additional configuration needed.
 
 The background service (`backgroundService`) keeps the I2P connection alive when the app is backgrounded.
 
@@ -198,9 +197,9 @@ The header shows a colored dot:
 
 | Color | Meaning |
 |-------|---------|
-| Green | SAM connected, inbound tunnels ready |
-| Yellow | SAM connected, tunnels building |
-| Red | Not connected |
+| Green | SAM connected, inbound tunnels ready (`ready`) |
+| Yellow | SAM connected, tunnels building (`initializing`) |
+| Red | Not connected (`offline` / `reconnecting`) |
 
 ---
 
@@ -209,11 +208,11 @@ The header shows a colored dot:
 **"SAM proxy not reachable"**
 Make sure `npm start` is running in `sam-proxy/` and that port 7657 is not blocked by a firewall.
 
-**"SAM connection failed"**
-i2pd may not be running, or SAM is not enabled in its config. Check `sudo systemctl status i2pd`.
+**"SAM connection failed" / Router-App installiert, aber SAM aus**
+i2pd may not be running, or SAM is not enabled in its config. Check `sudo systemctl status i2pd`. Auf Android: SAM-Toggle in der Router-App prüfen (Spec 001 behandelt das als eigenen Fehlerzustand).
 
 **Peer unreachable / CANT_REACH_PEER**
-The other user's I2P node has not published its LeaseSet yet. Wait 1–3 minutes and retry. This is normal on first connection.
+The other user's I2P node has not published its LeaseSet yet. Wait 1–3 minutes and retry. This is normal on first connection — Tunnelaufbau dauert 1–10 Minuten. Der geteilte Client retryt mit gedeckeltem Backoff und replayt die Outbox automatisch.
 
 **Cannot reach the app at all after restart**
-i2pd assigns a stable address only when you reuse the same SAM destination (private key). SecuChat stores this automatically. If you deleted local storage, a new address is generated.
+i2pd assigns a stable address only when you reuse the same SAM destination (private key). SecuChat stores this automatically (verschlüsselt, Art. IV). If you deleted local storage, a new address is generated.
