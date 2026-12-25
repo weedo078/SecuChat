@@ -236,7 +236,7 @@ export function createCapacitorAdapter(opts: CapacitorAdapterOptions): SamTransp
       if (firstData !== null) feedData(streamId, firstData);
       return;
     }
-    const socket = queueInbound(streamId, from);
+    queueInbound(streamId, from);
     if (firstData !== null) feedData(streamId, firstData);
   };
 
