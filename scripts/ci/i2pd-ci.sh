@@ -37,6 +37,14 @@
 #   3. Sollte ein Port trotzdem ausbleiben, werden beide Router einmal neu
 #      gestartet — der Gate-Job soll nicht am ersten Versuch scheitern.
 #
+#   5. "apt-get install i2pd" kann einen Distro-Dienst starten, der den
+#      SAM-Port 7656 belegt. Dann bindet unser Router-A den Port nicht
+#      ("Clients: Exception in SAM bridge: bind: Address already in use")
+#      — und der Client spricht mit dem Fremdprozess statt mit unserem
+#      Router. Der Nachweis waere damit wertlos. Deshalb stoppen wir den
+#      Dienst, beenden ALLE i2pd-Prozesse vor dem Start und pruefen nach
+#      dem Boot, dass die SAM-Ports von unseren eigenen PIDs gehalten werden.
+#
 #   4. Die SAM-Bridge laeuft in i2pd 2.59.0 in einem eigenen Thread
 #      (SAMBridge erbt von RunnableService, libi2pd/util.h:176-201 — eigener
 #      io_context + eigener std::thread). Mit der Voreinstellung
@@ -127,10 +135,26 @@ boot_router() {
   pid=$!
   echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
   sleep 3
-  if ! kill -0 "$pid" 2>/dev/null; then
+  # Echte i2pd-PID (nicht die sudo-PID): "sudo -u i2pd i2pd ..." startet
+  # sudo als Vorgaenger, darum ist $! nicht der Router-Prozess.
+  i2pd_pid="$(ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$datadir" | head -n 1 | awk '{print $1}')"
+  if [ -z "$i2pd_pid" ] || ! kill -0 "$i2pd_pid" 2>/dev/null; then
+    echo "::error::i2pd-$name laeuft nicht (PID='$i2pd_pid')"
     return 1
   fi
-  echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
+  echo "$i2pd_pid" > "$RUNNER_TMP/i2pd-$name.i2pd.pid"
+  # Nachweis, dass UNSER Router den SAM-Port gebunden hat: die SAM-Bridge
+  # meldet das im Log. Ohne diesen Beleg lauscht evtl. ein Fremdprozess.
+  if ! grep -q "Starting SAM bridge at 127.0.0.1:$sam_port" "$HOME/i2pd-$name.log"; then
+    echo "::error::i2pd-$name hat keine SAM-Bridge auf $sam_port gestartet"
+    grep -E "SAM bridge|bind:|Exception" "$HOME/i2pd-$name.log" | tail -5 || true
+    return 1
+  fi
+  if grep -q "bind: Address already in use" "$HOME/i2pd-$name.log"; then
+    echo "::error::i2pd-$name konnte den SAM-Port $sam_port nicht binden (Fremdprozess?)"
+    return 1
+  fi
+  echo "i2pd-$name gestartet (PID $i2pd_pid, SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
   return 0
 }
 
@@ -181,6 +205,24 @@ stop_routers() {
   sleep 2
 }
 
+# Beendet jeden i2pd, der nicht von uns gestartet wurde. "apt-get install
+# i2pd" kann einen Distro-Dienst starten, der den SAM-Port 7656 belegt —
+# dann bindet unser Router-A den Port nicht und der Client spricht mit dem
+# Fremdprozess (siehe Kopfkommentar Punkt 5).
+stop_foreign_i2pd() {
+  sudo systemctl stop i2pd 2>/dev/null || true
+  sudo systemctl disable i2pd 2>/dev/null || true
+  sudo service i2pd stop 2>/dev/null || true
+  sudo pkill -x i2pd 2>/dev/null || true
+  sleep 1
+  if pgrep -x i2pd >/dev/null 2>&1; then
+    echo "::error::Ein fremder i2pd-Prozess laeuft noch — er wuerde den SAM-Port belegen"
+    ps -o pid=,args= -C i2pd || true
+    exit 1
+  fi
+  echo "Kein fremder i2pd-Prozess aktiv (Distro-Dienst gestoppt)"
+}
+
 # Wartet, bis beide SAM-Ports lauschen (echter Verbindungsversuch, kein
 # blinder Sleep — ein offener Port beweist nichts, ein akzeptierter schon).
 sam_listening() {
@@ -188,12 +230,27 @@ sam_listening() {
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
 }
 
+# Prueft, dass der SAM-Port von unserem Router-Prozess gehalten wird.
+# "ss -ltnp" nennt die PID des Sockets — nur so ist belegt, dass die
+# Antworten im CI von unseren Routern kommen und nicht von einem
+# Fremdprozess auf demselben Port.
+port_owned_by() {
+  port="$1"; pid="$2"
+  [ -n "$pid" ] || return 1
+  sudo ss -ltnp 2>/dev/null | grep -E "127\.0\.0\.1:$port[[:space:]]" | grep -q "pid=$pid,"
+}
+
 wait_for_sam() {
   deadline=$((SECONDS + SAM_WAIT_SECS))
   while [ "$SECONDS" -lt "$deadline" ]; do
     if sam_listening "$SAM_PORT_A" && sam_listening "$SAM_PORT_B"; then
-      echo "SAM-Ports $SAM_PORT_A/$SAM_PORT_B erreichbar"
-      return 0
+      pid_a="$(cat "$RUNNER_TMP/i2pd-a.i2pd.pid" 2>/dev/null || true)"
+      pid_b="$(cat "$RUNNER_TMP/i2pd-b.i2pd.pid" 2>/dev/null || true)"
+      if port_owned_by "$SAM_PORT_A" "$pid_a" && port_owned_by "$SAM_PORT_B" "$pid_b"; then
+        echo "SAM-Ports $SAM_PORT_A/$SAM_PORT_B erreichbar — gehalten von unseren Routern (PID $pid_a/$pid_b)"
+        return 0
+      fi
+      echo "::warning::SAM-Port noch nicht von unseren Router-PIDs gehalten (a=$pid_a b=$pid_b)"
     fi
     sleep 2
   done
@@ -204,6 +261,7 @@ wait_for_sam() {
 case "${1:-}" in
   boot)
     install_apparmor_override
+    stop_foreign_i2pd
     start_routers
     if ! wait_for_sam; then
       echo "::warning::SAM-Port nicht rechtzeitig offen — beide Router neu starten"
@@ -213,6 +271,7 @@ case "${1:-}" in
     fi
     ;;
   restart)
+    stop_foreign_i2pd
     stop_routers
     start_routers
     wait_for_sam || die "SAM-Ports $SAM_PORT_A/$SAM_PORT_B nach Neustart nicht erreichbar"

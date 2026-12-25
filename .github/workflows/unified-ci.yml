@@ -231,13 +231,22 @@ jobs:
           for name in a b; do
             log="$HOME/i2pd-$name.log"
             echo "=== Belege i2pd-$name ==="
-            grep -E "SAM: Session create|Parameters for tunnel set to|Local address|SESSION STATUS RESULT=OK|LeaseSet update at|Creating zero hops" "$log" 2>/dev/null | tail -n 25 || true
+            grep -E "SAM: Session create|Parameters for tunnel set to|Local address|SESSION STATUS RESULT=OK|LeaseSet update at|Creating zero hops|Starting SAM bridge" "$log" 2>/dev/null | tail -n 25 || true
+            # Der Router puffert sein Log — auf die Antwort kurz warten.
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              grep -q "SESSION STATUS RESULT=OK" "$log" 2>/dev/null && break
+              sleep 1
+            done
             if ! grep -q "SESSION STATUS RESULT=OK" "$log" 2>/dev/null; then
               echo "::error::Router $name: keine SESSION-STATUS-Antwort mit RESULT=OK im Router-Log"
               exit 1
             fi
             echo "=== Router $name: SESSION STATUS RESULT=OK nachgewiesen ==="
           done
+          # Wer die SAM-Ports haelt, muss unser eigener Router sein — sonst
+          # antwortet ein Fremdprozess und der Nachweis waere wertlos.
+          echo "=== SAM-Ports mit Besitzer-PID ==="
+          sudo ss -ltnp | grep -E ':(7656|7657)' || true
 
 
       - name: Interop — msg → ack über zwei Adapter (Mock-Router, localhost)
