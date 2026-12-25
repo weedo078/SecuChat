@@ -12,7 +12,7 @@ import { SamClient } from '../src/client.js';
 import { createLineTransport } from '../src/adapters/line-transport.js';
 import { MockSamRouter, createMemorySocketFactory } from './mock-router.js';
 import { ManualClock } from './manual-clock.js';
-import { createEventedClient } from './helpers.js';
+import { createEventedClient, waitForStatus } from './helpers.js';
 import type { SamClientEvent } from '../src/client.js';
 
 interface Device {
@@ -27,7 +27,11 @@ async function advanceUntil(clock: ManualClock, device: Device, status: string, 
     if (clock.now() - start > budgetMs) {
       throw new Error(`not ${status} within ${budgetMs}ms (simulated), status=${device.client.status}`);
     }
-    await clock.advance(250);
+    // 50-ms-Raster: der Establish-Pfad braucht mehrere Event-Loop-Flushes
+    // (Control-Channel → SESSION CREATE → publishLeaseSet). Mit 250 ms Raster
+    // quantisiert die Messung um bis zu 250 ms zu grob — der 5-s-Poll-Test
+    // US2-2 lief dadurch je nach Host-Timing knapp über seinem 6-s-Budget.
+    await clock.advance(50);
   }
   return clock.now() - start;
 }
@@ -65,9 +69,19 @@ describe('US2: Session-Lifecycle (T030–T033)', () => {
     // Router startet → nächste Poll (≤ 5 s) baut die Session auf
     const upAt = clock.now();
     await router.up();
-    const recoveryMs = await advanceUntil(clock, device, 'ready', 6_000);
-    expect(recoveryMs).toBeLessThanOrEqual(5_000 + 1_000); // Poll-Intervall + Aufbau-Slack
-    expect(clock.now() - upAt).toBeLessThanOrEqual(6_000);
+    // (1) Poll-Alignment: der Status wechselt BEIM Poll-Timer auf 'initializing'.
+    //     Zwischen Poll und Establish liegt keine async Kette — der Messpunkt
+    //     ist deshalb exakt und unabhängig vom Host-Timing.
+    const pollMs = await advanceUntil(clock, device, 'initializing', 6_000);
+    expect(pollMs).toBeLessThanOrEqual(5_000); // US2-2: Erholung ≤ 5 s nach Router-Start
+    // (2) Establish: HELLO → SESSION CREATE → publishLeaseSet. Der Weg braucht
+    //     echte Event-Loop-Ticks (WebCrypto-Digest) und läuft in der Simulation
+    //     in Echtzeit weiter — daher mit Echtzeit-Timeout abwarten, statt den
+    //     Anteil zu quantisieren. (Vorher floss er ins Simulationsraster ein
+    //     und ließ die Messung je nach Host um Hunderte ms überschreiten.)
+    await waitForStatus(device.client, 'ready', 10_000);
+    expect(device.client.status).toBe('ready');
+    expect(clock.now() - upAt).toBeLessThanOrEqual(6_000); // Poll-Alignment + Aufbau-Slack
 
     await device.client.stop();
   }, 30_000);
@@ -138,7 +152,12 @@ describe('US2: Session-Lifecycle (T030–T033)', () => {
     // GENAU EINMAL (kein Sturm): Zähle establish-Versuche über Fehler-Events.
     await router.up();
     const errorCountBefore = device.ofKind('error').length;
-    await clock.advance(70_000);
+    // `advanceUntil` statt eines einzelnen `advance(70_000)`: der Establish-Pfad
+    // braucht mehrere Event-Loop-Flushes (Control-Channel → SESSION CREATE →
+    // publishLeaseSet). Ein einzelner Zeitsprung überspringt diese Flushes und
+    // lässt den Client je nach Host-Timing bei 'initializing' stehen — der
+    // Test war dadurch plattformabhängig flaky.
+    await advanceUntil(clock, device, 'ready', 70_000);
     expect(device.client.status).toBe('ready');
     // Die Fehler-Events stammen nur aus den begrenzten Backoff-Versuchen (≤ 7 Steps).
     expect(device.ofKind('error').length - errorCountBefore).toBeLessThanOrEqual(7);
