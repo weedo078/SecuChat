@@ -21,6 +21,20 @@ HELLO-Pflicht auf **jedem** SAM-Socket und die privaten Keys in
 `SESSION STATUS DESTINATION`. Alle vier sind in `packages/shared-i2p` behoben
 und durch Regressionstests abgesichert (`test/sam-protocol-parity.test.ts`).
 
+Der Job war danach flaky: der SAM-Port des zweiten Routers kam nicht
+hoch (`connect ECONNREFUSED 127.0.0.1:7657`). Ursache ist nicht der
+SAM-Client, sondern die Startreihenfolge von i2pd 2.59.0: `NetDb::Start()`
+loest bei leerer NetDB immer den Reseed aus (`libi2pd/NetDb.cpp:66-72`),
+`Reseeder::ReseedFromServers()` versucht bis zu 10 HTTPS-Abrufe der
+Reseed-Server (`libi2pd/Reseed.cpp`), und die SAM-Bridge startet erst
+danach (`daemon/Daemon.cpp:366` -> `libi2pd_client/ClientContext.cpp:62-80`).
+Ist ein Reseed-Server vom Runner nicht erreichbar, haengt der Start in
+langen TCP-/TLS-Timeouts — die SAM-Bridge kommt dann nicht hoch. Gegenmittel:
+`--reseed.urls=` (leer), dann kehrt der Reseed sofort ohne Netzwerkzugriff
+zurueck. Der Boot-Block liegt jetzt in `scripts/ci/i2pd-ci.sh` (inkl.
+Port-Wartezeit per `/dev/tcp`-Verbindungsversuch und einem Neustart als
+Reserve); der Handshake-Step wiederholt sich einmal nach einem Neustart.
+
 ## Phase 1: Fundament (Skript)
 
 - [x] T000 `scripts/interop-e2e.mjs` neu: Modi `mock` (CI) und `real` (lokaler Router-Tunnel), Phasen `handshake` / `interop`, Ausgabe `RESULT=OK`, Exit-Code 0/1 (FR-002)
@@ -35,6 +49,7 @@ und durch Regressionstests abgesichert (`test/sam-protocol-parity.test.ts`).
 - [x] T012 `packages/shared-i2p`-Testsuite (Wire-Suite × 4 Adapter) im selben Job
 - [x] T013 Job in den CI-Summary aufnehmen
 - [x] T014 Router-Logs im Fehlerfall ausgeben (Diagnose)
+- [x] T015 Boot-Block nach `scripts/ci/i2pd-ci.sh` ausgelagert: `--reseed.urls=` (kein Reseed-Block), Port-Wartezeit per `/dev/tcp`-Verbindungsversuch, Neustart-Reserve; Handshake-Step mit einem Wiederholungsversuch nach Router-Neustart
 
 ## Phase 3: Dokumentation
 
