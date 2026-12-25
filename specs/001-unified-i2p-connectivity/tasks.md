@@ -8,7 +8,7 @@ description: "Task list for 001-unified-i2p-connectivity"
 
 **Organisation**: nach User Story; `[P]` = parallelisierbar; Pfade gemäß Zielstruktur (Spec 002). Vor dem 002-Merge liegen die Pfade analog in `app/`/`electron/` — T000 legt das Paket an.
 
-**Stand (Branch `001-unified-i2p-connectivity`)**: Phasen 1–5 vollständig umgesetzt (Paket + Wire-Suite × 4 Adapter + Lifecycle + msg/ack, 91 Tests grün). T022/T023/T032/T041 sind client-seitig vorbereitet (Events + Adapter-Auswahl, Anleitung in `packages/shared-i2p/README.md`); die Umschaltung der bestehenden App-Services folgt hinter Feature-Flag nach dem Geräte-Smoke-Test. T050/T053 bewusst offen (Verfassung/plan.md: I2CP-Entfernung erst nach grünem Interop-Job aus Spec 003).
+**Stand (Branch `001-unified-i2p-connectivity`)**: Phasen 1–6 umgesetzt — Paket + Wire-Suite × 4 Adapter + Lifecycle + msg/ack (91 Tests grün) **und** die Aktivierung (T022/T023): Electron-Main läuft auf dem shared SAM-Client (Default, I2CP hinter `SECUCHAT_I2P_BACKEND=i2cp`), Browser/PWA auf dem WS-Adapter (Legacy-SAM-Bridge hinter `secuchat_i2p_backend=legacy`), Android wechselt automatisch auf shared-i2p, sobald das native „SAM“-Plugin existiert (Adapter + Plugin-Erkennung sind umgesetzt). T041 ist vollständig (Store queued→sent→acked). Der geplante Geräte-Smoke-Test wurde übersprungen — Test erfolgt nach dem Merge auf `main` zusammen mit Spec 003. T050/T053 bewusst offen (Verfassung/plan.md: I2CP-Entfernung erst nach grünem Interop-Job aus Spec 003).
 
 ## Phase 1: Setup (Shared Infrastructure)
 
@@ -38,17 +38,17 @@ description: "Task list for 001-unified-i2p-connectivity"
 
 - [x] T020 [US1] `src/adapters/node-adapter.ts` (Node `net`) + Wire-Suite-Runner
 - [x] T021 [US1] `src/adapters/capacitor-adapter.ts` (natives „SAM“-Plugin) + denselben Wire-Suite-Runner (Android-Emulator/JSDOM)
-- [ ] T022 [US1] `app/src/services/i2p.ts` auf shared-i2p umstellen (Feature-Flag), alte samNative-Pfade deprecaten *(vorbereitet: Adapter-Auswahl + Integrationsanleitung in `packages/shared-i2p/README.md`; Umschaltung nach Geräte-Smoke-Test)*
-- [ ] T023 [US1] `electron/src/main.ts`/`i2p-plugin.ts` auf shared-i2p umstellen; I2CP-Pfad hinter Flag *(vorbereitet, wie T022; I2CP bleibt gemäß plan.md bis Spec 003 hinter Flag)*
+- [x] T022 [US1] `app/src/services/i2p.ts` auf shared-i2p umstellen (Feature-Flag), alte samNative-Pfade deprecaten *(umgesetzt: `sharedI2p.ts`-Backend ist aktiv — Browser/PWA via WS-Adapter, Android automatisch hinter `Capacitor.isPluginAvailable('SAM')` bis das native Java-Plugin existiert; Legacy-SAM-Bridge hinter `localStorage.secuchat_i2p_backend='legacy'`; Geräte-Test entfällt lt. Entscheidung, Test nach Merge auf main)*
+- [x] T023 [US1] `electron/src/main.ts`/`i2p-plugin.ts` auf shared-i2p umstellen; I2CP-Pfad hinter Flag *(umgesetzt: `SamSharedPlugin` als Default-Backend — identische IPC-Surface inkl. `i2pDelivery`-Event, eigene SAM-Identität in `userData/sam_identity.b64`, AOT-Build via `npm run build:dist` + electron-builder `extraResources`; Legacy-I2CP hinter `SECUCHAT_I2P_BACKEND=i2cp` bis T050)*
 - [x] T024 [US1] `src/adapters/ws-adapter.ts`: Web/PWA-Fallback über sam-proxy (identischer Contract)
 
-**Checkpoint**: Beide Apps verbinden über den geteilten Client; SC-001 erfüllt *(Wire-Suite identisch auf allen vier Umgebungen grün; App-Umschaltung folgt mit T022/T023)*
+**Checkpoint**: Beide Apps verbinden über den geteilten Client; SC-001 erfüllt *(Wire-Suite identisch auf allen vier Umgebungen grün; App-Umschaltung mit T022/T023 umgesetzt)*
 
 ## Phase 4: User Story 2 - Reconnect & Outbox (P2)
 
 - [x] T030 [US2] Session-Lebenszyklus (initializing/ready/reconnecting/offline) + 5-s-Poll bei ECONNREFUSED
 - [x] T031 [US2] Outbox-Drain nach Session-Restart (genau einmal, Idempotenz-Tests)
-- [x] T032 [US2] Status-Events an UI (Renderer/Android), Anbindung bestehender Statusanzeige *(Client-seitig: `status`-Events mit initializing/ready/reconnecting/offline inkl. Detail; Anbindung der bestehenden Anzeige folgt mit T022/T023)*
+- [x] T032 [US2] Status-Events an UI (Renderer/Android), Anbindung bestehender Statusanzeige *(vollständig: shared-Client-Events → `I2PStatus` → bestehende `onStatusChange`-Abonnenten; Electron zusätzlich via `i2pStatus`-IPC-Event aus dem Main-Prozess)*
 - [x] T033 [US2] Kill-Test: Router-Restart ≤ 65 s Recovery, keine Doppelzustellung (vitest fakeTimers) *(mit injizierbarer ManualClock statt globaler Fake-Timers, damit echte Sockets parallel laufen)*
 
 **Checkpoint**: SC-002 (Reconnect-Teil) und SC-003 erfüllt ✓
@@ -56,7 +56,7 @@ description: "Task list for 001-unified-i2p-connectivity"
 ## Phase 5: User Story 3 - Framing & Ack (P2)
 
 - [x] T040 [US3] msg/ack-Austausch über Stream inkl. < 10 s SLA-Test
-- [x] T041 [US3] Message-Store-Anbindung: state queued→sent→acked (app + electron) *(Client-seitig: Outbox-State + `sent`/`ack`-Events für queued→sent→acked; Store-Anbindung der Apps folgt mit T022/T023)*
+- [x] T041 [US3] Message-Store-Anbindung: state queued→sent→acked (app + electron) *(vollständig: `sent`/`ack`/`send-failed` → `i2pDelivery`-IPC-Event bzw. `onDelivery` → AppContext schreibt monotone Statusübergänge sending→sent→delivered/failed in den Store; App-Message-Id wird aus dem Payload-JSON korreliert)*
 
 **Checkpoint**: SC-002 vollständig ✓ (Wire-Suite-SLA-Test auf allen Adaptern < 10 s)
 
