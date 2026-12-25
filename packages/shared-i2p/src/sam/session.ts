@@ -202,8 +202,14 @@ export async function sessionCreate(control: ControlChannel, opts: SessionCreate
   expectOk(reply, 'SESSION CREATE');
   // i2pd 2.59: "SESSION STATUS RESULT=OK DESTINATION=%s" (libi2pd_client/SAM.h).
   // Manche mobilen SAM-Implementierungen antworten stattdessen mit "DEST".
-  const dest = reply.kv['DESTINATION'] ?? reply.kv['DEST'];
-  if (!dest) throw new SamProtocolError('SESSION STATUS without DESTINATION');
+  // Achtung: i2pd beantwortet SESSION CREATE mit "SESSION STATUS RESULT=OK
+  // DESTINATION=<private Keys>" (SAM.cpp:516) — das ist NICHT die oeffentliche
+  // Destination. Verlaessliche Quelle ist der vom Aufrufer uebergebene
+  // oeffentliche Schluessel (aus DEST GENERATE); der Reply-Wert wird nur
+  // genommen, wenn er gerade NICHT der private Schluessel ist.
+  const replyDest = reply.kv['DESTINATION'] ?? reply.kv['DEST'] ?? '';
+  const dest = opts.destPubB64 ?? (replyDest === opts.destPrivB64 ? '' : replyDest);
+  if (!dest) throw new SamProtocolError('SESSION STATUS without public destination');
   return { id: opts.id, destB64: dest, kv: reply.kv };
 }
 

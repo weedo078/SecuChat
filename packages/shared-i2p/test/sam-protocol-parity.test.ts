@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ControlChannel, destGenerate, sessionCreate } from '../src/sam/session.js';
+import { connectOverSocket } from '../src/sam/stream.js';
 import { SamError } from '../src/sam/types.js';
 import type { Bytes, DuplexSocket } from '../src/adapters/contract.js';
 
@@ -29,6 +30,33 @@ function scriptedControl(replies: Record<string, string>): DuplexSocket {
       const key = Object.keys(replies).find((k) => line.startsWith(k));
       const reply = key ? replies[key] : 'SESSION STATUS RESULT=I2P_ERROR';
       setTimeout(() => dataListener?.(encoder.encode(reply + '\n')), 0);
+    },
+    end() {},
+    destroy() {},
+    onData(listener) {
+      dataListener = listener;
+      return () => {
+        dataListener = null;
+      };
+    },
+    onEnd() {
+      return () => {};
+    },
+    onError() {
+      return () => {};
+    }
+  };
+}
+
+/** Socket, der jede geschriebene Zeile aufzeichnet und nach Regeln antwortet. */
+function recordingSocket(writes: string[], replyFor: (line: string) => string | null): DuplexSocket {
+  let dataListener: ((chunk: Bytes) => void) | null = null;
+  return {
+    write(data) {
+      const line = (typeof data === 'string' ? data : decoder.decode(data)).trim();
+      writes.push(line);
+      const reply = replyFor(line);
+      if (reply !== null) setTimeout(() => dataListener?.(encoder.encode(reply + '\n')), 0);
     },
     end() {},
     destroy() {},
@@ -76,5 +104,32 @@ describe('SAM-Protokoll-Paritaet mit i2pd 2.59', () => {
     );
     const b = await sessionCreate(viaDest, { id: 'b', destPrivB64: 'cHJpdi1rZXk=' });
     expect(b.destB64).toBe('cHViLWtleQ==');
+  });
+
+  it('sendet auf jedem Stream-Socket zuerst HELLO VERSION (i2pd verlangt ihn pro Socket)', async () => {
+    const writes: string[] = [];
+    const socket = recordingSocket(writes, (line) =>
+      line.startsWith('HELLO VERSION')
+        ? 'HELLO REPLY RESULT=OK VERSION=3.1'
+        : line.startsWith('STREAM CONNECT')
+          ? 'STREAM STATUS RESULT=OK'
+          : null
+    );
+    await connectOverSocket(socket, 'sess-1', 'ZGVzdC1iNjQ=', 1000);
+    expect(writes[0]).toBe('HELLO VERSION MIN=3.0 MAX=3.1');
+    expect(writes[1].startsWith('STREAM CONNECT')).toBe(true);
+  });
+
+  it('nutzt bei SESSION STATUS den oeffentlichen Schluessel statt der privaten Keys', async () => {
+    // i2pd: "SESSION STATUS RESULT=OK DESTINATION=<private Keys>" (SAM.cpp:516)
+    const control = new ControlChannel(
+      scriptedControl({ 'SESSION CREATE': 'SESSION STATUS RESULT=OK DESTINATION=cHJpdi1rZXk=' })
+    );
+    const status = await sessionCreate(control, {
+      id: 'a',
+      destPrivB64: 'cHJpdi1rZXk=',
+      destPubB64: 'cHViLWtleQ=='
+    });
+    expect(status.destB64).toBe('cHViLWtleQ==');
   });
 });

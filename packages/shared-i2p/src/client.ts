@@ -264,9 +264,11 @@ export class SamClient {
     const createOpts: CreateSessionOptions = { id: this.sessionId, destPrivB64: priv };
     if (pub) createOpts.destPubB64 = pub;
     const status = await this.transport.createSession(createOpts);
-    // Line transports echo the public dest in SESSION STATUS; capacitor
-    // transports need destPubB64 from the app store or a prior destGenerate.
-    pub = status.destB64;
+    // i2pd beantwortet SESSION CREATE mit den PRIVATEN Keys ("SESSION STATUS
+    // ... DESTINATION=<priv>", SAM.cpp:516). Die oeffentliche Destination stammt
+    // aus DEST GENERATE (pub) — der Reply darf sie nicht ueberschreiben, sonst
+    // waere die eigene b32 falsch und der private Key laege im ready-Event.
+    pub = pub || status.destB64;
     this.destPubB64 = pub;
     this.destB32 = await normalizePeerAddress(pub);
 
