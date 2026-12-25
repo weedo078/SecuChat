@@ -201,10 +201,10 @@ jobs:
               log="$HOME/i2pd-$name.log"
               # "Handshake read error" stammt aus den Port-Sonden des
               # Boot-Skripts und wuerde die eigentliche Diagnose verdecken.
-              echo "=== i2pd-$name.log (Anfang) ==="
-              grep -v "Handshake read error" "$log" 2>/dev/null | head -n 30 || true
+              echo "=== i2pd-$name.log (SAM/Clients/Destination) ==="
+              grep -E "SAM:|Clients:|Destination:|LeaseSet" "$log" 2>/dev/null | tail -n 60 || true
               echo "=== i2pd-$name.log (Ende) ==="
-              grep -v "Handshake read error" "$log" 2>/dev/null | tail -n 30 || true
+              grep -v "Handshake read error" "$log" 2>/dev/null | tail -n 20 || true
             done
           }
           if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then

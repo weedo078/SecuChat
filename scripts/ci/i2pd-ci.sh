@@ -120,7 +120,10 @@ boot_router() {
   # --sam.singlethread=false : siehe Kopfkommentar. Mit der Voreinstellung
   # blockiert die Tunnelsuche ohne Peers den SAM-Thread — SESSION CREATE
   # antwortet dann nie.
-  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --sam.singlethread=false --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
+  # --loglevel=debug : protokolliert den empfangenen SESSION-CREATE-Befehl
+  # ("SAM: Session create: ...") — ohne das ist nicht erkennbar, ob der
+  # Router die Anfrage ueberhaupt verarbeitet.
+  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --sam.singlethread=false --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=debug --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
   pid=$!
   echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
   sleep 3
