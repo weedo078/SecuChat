@@ -18,10 +18,18 @@
 #      Ist reseed.diva.exchange vom Runner nicht erreichbar, haengt jeder
 #      Versuch in einem langen TCP-/TLS-Timeout — die SAM-Bridge startet in
 #      dieser Zeit nicht: "connect ECONNREFUSED 127.0.0.1:7657".
-#      Gegenmittel: "--reseed.urls=" (leer). Dann kehrt ReseedFromServers()
-#      sofort mit "No reseed servers specified" zurueck, ohne Netzwerkzugriff.
-#      Der Router laeuft danach genau wie im fehlgeschlagenen Fall weiter —
-#      nur ohne Verzoegerung und ohne Zufall.
+#
+#      Gegenmittel: "--reseed.file=" auf einen Pfad, den es nicht gibt.
+#      Reseeder::Bootstrap() nimmt dann den Dateizweig (libi2pd/Reseed.cpp),
+#      ProcessSU3File() scheitert sofort ("Can't open file") — der Reseed endet
+#      ohne einen einzigen Netzwerkzugriff. Der Router laeuft danach genau wie
+#      im fehlgeschlagenen Fall weiter, nur ohne Verzoegerung.
+#      (Ein leeres "--reseed.urls=" ist nicht moeglich: boost::program_options
+#      lehnt auf der Kommandozeile einen leeren Wert nach "=" ab — "the
+#      argument for option '--reseed.urls' should follow immediately after
+#      the equal sign".)
+#      So bleibt der Gate-Job netzunabhaengig — Spec 003 nimmt das echte
+#      I2P-Netz ausdruecklich aus dem scope ("nur localhost").
 #
 #   2. Ein offener Port beweist nichts, ein akzeptierter schon: deshalb wird
 #      per /dev/tcp wirklich verbunden statt nur der Socket-Status gelesen.
@@ -92,9 +100,10 @@ boot_router() {
   # nachgeladen und der Kommandozeilen-Stand bleibt unveraendert.
   sudo -u i2pd touch "$datadir/i2pd.conf"
   echo "datadir $datadir ($(sudo stat -c '%U:%G %a' "$datadir"))"
-  # --reseed.urls= : siehe Kopfkommentar. Ohne diese Sperre haengt der
-  # Reseed in langen HTTPS-Timeouts und die SAM-Bridge startet nicht.
-  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.urls= > "$HOME/i2pd-$name.log" 2>&1 &
+  # --reseed.file=<Pfad, den es nicht gibt> : siehe Kopfkommentar. Ohne
+  # diese Sperre haengt der Reseed in langen HTTPS-Timeouts und die
+  # SAM-Bridge startet nicht.
+  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
   pid=$!
   echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
   sleep 3
@@ -127,9 +136,15 @@ start_routers() {
     echo "::warning::i2pd-$name beim ersten Start gestorben — AppArmor-Verdacht:"
     cat "$HOME/i2pd-$name.log" || true
     sudo dmesg 2>/dev/null | grep -i apparmor | tail -20 || true
-    if command -v apparmor_parser >/dev/null 2>&1; then
-      echo "::warning::Fallback: AppArmor-Profil entladen und Start wiederholen"
-      sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
+    # Das AppArmor-Profil nur entladen, wenn der Log dafuer einen Beleg
+    # enthaelt — sonst bleibt der Schutz aktiv und die Ursache sichtbar.
+    if grep -qi 'apparmor\|Permission denied' "$HOME/i2pd-$name.log"; then
+      if command -v apparmor_parser >/dev/null 2>&1; then
+        echo "::warning::Fallback: AppArmor-Profil entladen und Start wiederholen"
+        sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
+      fi
+    else
+      echo "::warning::Kein AppArmor-Hinweis im Router-Log — Profil bleibt aktiv"
     fi
     if ! boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
       echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte? AppArmor?)"

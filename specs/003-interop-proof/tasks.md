@@ -30,8 +30,10 @@ Reseed-Server (`libi2pd/Reseed.cpp`), und die SAM-Bridge startet erst
 danach (`daemon/Daemon.cpp:366` -> `libi2pd_client/ClientContext.cpp:62-80`).
 Ist ein Reseed-Server vom Runner nicht erreichbar, haengt der Start in
 langen TCP-/TLS-Timeouts — die SAM-Bridge kommt dann nicht hoch. Gegenmittel:
-`--reseed.urls=` (leer), dann kehrt der Reseed sofort ohne Netzwerkzugriff
-zurueck. Der Boot-Block liegt jetzt in `scripts/ci/i2pd-ci.sh` (inkl.
+`--reseed.file=` auf einen nicht existierenden Pfad — `ProcessSU3File()`
+scheitert dann sofort, der Reseed endet ohne Netzwerkzugriff und der
+Gate-Job bleibt netzunabhängig (Spec 003: „nur localhost“). Der Boot-Block
+liegt jetzt in `scripts/ci/i2pd-ci.sh` (inkl.
 Port-Wartezeit per `/dev/tcp`-Verbindungsversuch und einem Neustart als
 Reserve); der Handshake-Step wiederholt sich einmal nach einem Neustart.
 
