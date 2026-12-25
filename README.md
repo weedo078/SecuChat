@@ -10,6 +10,12 @@ SecuChat is a cross-platform messaging app with end-to-end encryption (PGP) and 
 
 > ⚠️ **IMPORTANT NOTICE:** This app is still in active development and currently **not fully functional**. Basic features are implemented, but there are still bugs and incomplete features. Use at your own risk!
 
+## 📍 Project Status & Roadmap
+
+Development follows **spec-driven development** ([spec-kit](https://github.com/github/spec-kit)): every feature starts as a specification in [`specs/`](specs/) with testable acceptance criteria, **before** code is written. The binding project constitution lives in [`.specify/memory/constitution.md`](.specify/memory/constitution.md).
+
+Current focus: unifying the I2P connectivity layer — Android currently speaks SAM while Desktop implements I2CP, which is the root cause of the historic cross-platform interop problem. See [specs/001-unified-i2p-connectivity](specs/001-unified-i2p-connectivity/spec.md) and the full plan in [ROADMAP.md](ROADMAP.md).
+
 ---
 
 ## ✨ Features
