@@ -195,16 +195,22 @@ jobs:
           else
             echo "HINWEIS: --no-ntcp wird von dieser i2pd-Version nicht angeboten — Router bleibt netzfähig (kein Transit)"
           fi
+          # Das Ubuntu-Paket startet den Router ueber einen Wrapper, der in einen
+          # dedizierten System-User wechselt. Deshalb kann der Router das Datadir
+          # des Runners NICHT beschreiben ("Permission denied
+          # [.../destinations]") — das Datadir gehoert dem Router-User.
+          router_user="root"
+          for candidate in i2pd nobody; do
+            if id "$candidate" >/dev/null 2>&1; then router_user="$candidate"; break; fi
+          done
+          echo "Router-User: $router_user (Job läuft als $(id -un))"
           for name in a b; do
             if [ "$name" = "a" ]; then sam_port=7656; udp_port=7655; else sam_port=7657; udp_port=7658; fi
-            # Datadir im HOME des Runners: /tmp ist auf dem Runner nicht
-            # verlässlich fuer den i2pd-Prozess beschreibbar
-            # ("Permission denied [/tmp/i2pd-a/destinations]").
             datadir="$HOME/i2pd-$name"
-            rm -rf "$datadir"
-            mkdir -p "$datadir"
-            chmod 700 "$datadir"
-            echo "id: $(id -un) ($(id -u)) — datadir $datadir $(test -w "$datadir" && echo beschreibbar || echo NICHT-beschreibbar)"
+            sudo rm -rf "$datadir"
+            sudo mkdir -p "$datadir"
+            sudo chown -R "$router_user" "$datadir"
+            echo "datadir $datadir ($(sudo stat -c '%U:%G %a' "$datadir"))"
             i2pd --datadir="$datadir" \
                  --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" \
                  --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false \
@@ -214,8 +220,8 @@ jobs:
             pid=$!
             sleep 3
             if ! kill -0 "$pid" 2>/dev/null; then
-              echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler?)"
-              cat "/tmp/i2pd-$name.log" || true
+              echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte?)"
+              cat "$HOME/i2pd-$name.log" || true
               exit 1
             fi
             echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port)"
