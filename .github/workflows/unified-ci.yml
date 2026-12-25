@@ -197,13 +197,20 @@ jobs:
           fi
           for name in a b; do
             if [ "$name" = "a" ]; then sam_port=7656; udp_port=7655; else sam_port=7657; udp_port=7658; fi
-            mkdir -p "/tmp/i2pd-$name"
-            i2pd --datadir="/tmp/i2pd-$name" \
+            # Datadir im HOME des Runners: /tmp ist auf dem Runner nicht
+            # verlässlich fuer den i2pd-Prozess beschreibbar
+            # ("Permission denied [/tmp/i2pd-a/destinations]").
+            datadir="$HOME/i2pd-$name"
+            rm -rf "$datadir"
+            mkdir -p "$datadir"
+            chmod 700 "$datadir"
+            echo "id: $(id -un) ($(id -u)) — datadir $datadir $(test -w "$datadir" && echo beschreibbar || echo NICHT-beschreibbar)"
+            i2pd --datadir="$datadir" \
                  --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" \
                  --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false \
                  --i2cp.enabled=false --bob.enabled=false \
                  --notransit --loglevel=info $extra_flags \
-                 > "/tmp/i2pd-$name.log" 2>&1 &
+                 > "$HOME/i2pd-$name.log" 2>&1 &
             pid=$!
             sleep 3
             if ! kill -0 "$pid" 2>/dev/null; then
@@ -228,9 +235,11 @@ jobs:
         if: failure()
         run: |
           echo "=== i2pd-a.log ==="
-          tail -n 60 /tmp/i2pd-a.log 2>/dev/null || true
+          tail -n 60 "$HOME/i2pd-a.log" 2>/dev/null || true
           echo "=== i2pd-b.log ==="
-          tail -n 60 /tmp/i2pd-b.log 2>/dev/null || true
+          tail -n 60 "$HOME/i2pd-b.log" 2>/dev/null || true
+          echo "=== Datadir ==="
+          ls -ld "$HOME/i2pd-a" "$HOME/i2pd-b" 2>/dev/null || true
           echo "=== i2pd --help ==="
           i2pd --help 2>&1 | head -80 || true
 
