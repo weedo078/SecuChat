@@ -10,7 +10,11 @@
   ],
   "compilerOptions": {
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@secuchat/shared-i2p": ["../packages/shared-i2p/src/index.ts"],
+      "@secuchat/shared-i2p/adapters/ws": ["../packages/shared-i2p/src/adapters/ws-adapter.ts"],
+      "@secuchat/shared-i2p/adapters/capacitor": ["../packages/shared-i2p/src/adapters/capacitor-adapter.ts"],
+      "@secuchat/shared-i2p/adapters/node": ["../packages/shared-i2p/src/adapters/node-adapter.ts"]
     }
   }
 }
