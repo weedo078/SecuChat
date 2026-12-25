@@ -21,6 +21,31 @@ const incomingMessageSchema = z.object({
   replyTo: z.string().uuid().optional(),
 });
 
+/**
+ * Kürzt einen Text auf die Länge einer Chat-Vorschau (FR-014).
+ */
+function truncatePreview(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= 80) return flat;
+  return `${flat.slice(0, 79)}…`;
+}
+
+/**
+ * Vorschau-Text einer Nachricht (FR-014).
+ *
+ * Bild- und Dateinachrichten werden über Symbol + Dateiname repräsentiert —
+ * so entstehen keine sprachabhängigen UI-Strings im Context.
+ */
+function previewForMessage(message: Message, text: string): string {
+  if (message.type === 'image') {
+    return message.fileInfo?.filename ? `🖼 ${message.fileInfo.filename}` : '🖼';
+  }
+  if (message.type === 'file') {
+    return message.fileInfo?.filename ? `📎 ${message.fileInfo.filename}` : '📎';
+  }
+  return truncatePreview(text);
+}
+
 interface AppContextType {
   // User
   user: User | null;
@@ -38,6 +63,8 @@ interface AppContextType {
   setActiveChat: (chat: Chat | null) => void;
   createChat: (contact: Contact) => Promise<Chat>;
   deleteChat: (id: string) => Promise<void>;
+  /** Vorschau der letzten Nachricht je Chat (FR-014) — nur im Arbeitsspeicher. */
+  chatPreviews: Record<string, string>;
   
   // Messages
   messages: Message[];
@@ -67,6 +94,8 @@ interface AppContextType {
   isLocked: boolean;
   lockApp: () => void;
   unlockApp: (passphrase: string) => Promise<boolean>;
+  /** Abmelden: Gerät vergisst Identität und lokale Daten (H4/FR-008). */
+  logout: () => Promise<void>;
   
   // Loading
   isLoading: boolean;
@@ -225,6 +254,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
   
   // Loading state
   const [isLoading, setIsLoading] = useState(true);
+
+  // Vorschau der letzten Nachricht je Chat (FR-014) — nur im Arbeitsspeicher.
+  const [chatPreviews, setChatPreviews] = useState<Record<string, string>>({});
+
+  /**
+   * Vorschau der letzten Nachricht eines Chats neu berechnen (FR-014).
+   *
+   * Quelle ist die verschlüsselt gespeicherte Nachricht; entschlüsselt wird
+   * ausschliesslich im Arbeitsspeicher — es wird kein Klartext persistiert
+   * (Verfassung Art. III/IV).
+   */
+  const refreshChatPreview = useCallback(async (chatId: string): Promise<void> => {
+    if (!cryptoService.hasKeyPair()) return;
+    try {
+      const [last] = await storageService.getMessagesByChat(chatId, 1);
+      let preview = '';
+      if (last) {
+        let text = last.decryptedContent ?? '';
+        if (!text && last.encryptedContent) {
+          try {
+            text = await cryptoService.decryptMessage(last.encryptedContent);
+          } catch {
+            text = '';
+          }
+        }
+        preview = previewForMessage(last, text);
+      }
+      // Leerer Wert wird bewusst gespeichert: so feuert der Effekt unten nicht
+      // in einer Endlosschleife fuer Chats ohne Nachrichten.
+      setChatPreviews((prev) => ({ ...prev, [chatId]: preview }));
+    } catch (error) {
+      console.warn('[AppContext] Chat-Vorschau konnte nicht geladen werden:', error);
+    }
+  }, []);
+
+  const refreshChatPreviews = useCallback(async (chatIds: string[]): Promise<void> => {
+    await Promise.all(chatIds.map((id) => refreshChatPreview(id)));
+  }, [refreshChatPreview]);
+
+  // Vorschau ergaenzen, sobald Chats und Schluessel verfuegbar sind (FR-014).
+  useEffect(() => {
+    if (encryptionState !== 'encrypted' || chats.length === 0) return;
+    const missing = chats.filter((chat) => !(chat.id in chatPreviews)).map((chat) => chat.id);
+    if (missing.length === 0) return;
+    void refreshChatPreviews(missing);
+  }, [chats, encryptionState, chatPreviews, refreshChatPreviews]);
 
   // Initialize app
   const initialize = useCallback(async () => {
@@ -556,6 +631,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Save message to storage
       await storageService.saveMessage(message);
 
+      // Chat-Vorschau aktualisieren (FR-014)
+      void refreshChatPreview(localChatId);
+
       // Only increment unread count if chat is not currently active
       const isChatActive = activeChat?.id === localChatId;
 
@@ -593,7 +671,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       console.error('Error handling incoming message:', error);
     }
-  }, [activeChat, user]);
+  }, [activeChat, user, refreshChatPreview]);
 
   // Keep the ref in sync so the stable handler always calls the latest version
   useEffect(() => {
@@ -1029,6 +1107,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setChats(prev => prev.map(c =>
         c.id === activeChat.id ? { ...c, lastMessageTimestamp: message.timestamp } : c
       ));
+      // Chat-Vorschau aktualisieren (FR-014)
+      setChatPreviews(prev => ({ ...prev, [activeChat.id]: truncatePreview(content) }));
 
       // Surface failure to the caller so the UI can show an error toast
       if (!sent) {
@@ -1123,6 +1203,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettings(updated);
     await storageService.saveSettings(updated);
   }, [settings]);
+
+  /**
+   * Abmelden (H4/FR-008): dieses Gerät vergisst Identität und lokale Daten.
+   * Die App kehrt zum Onboarding zurück. Die Aktion ist irreversibel und wird
+   * im Header per AlertDialog bestaetigt.
+   */
+  const logout = useCallback(async () => {
+    try {
+      await storageService.clearAllData();
+    } catch (error) {
+      console.error('[AppContext] Abmelden fehlgeschlagen:', error);
+    }
+    cryptoService.clearKeyPair();
+    storageService.clearEncryptionPassphrase();
+    setChats([]);
+    setContacts([]);
+    setMessages([]);
+    setActiveChatState(null);
+    setChatPreviews({});
+    setSettings(defaultSettings);
+    setSecuritySettings(defaultSecuritySettings);
+    setIsLocked(false);
+    setIsAuthenticated(false);
+    setEncryptionState('unencrypted');
+    setUser(null);
+  }, []);
 
   // Auth operations
   const lockApp = useCallback(() => {
@@ -1323,6 +1429,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setActiveChat,
     createChat,
     deleteChat,
+    chatPreviews,
     messages,
     sendMessage,
     sendFile,
@@ -1340,6 +1447,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isLocked,
     lockApp,
     unlockApp,
+    logout,
     isLoading,
     initialize,
     decrypting,

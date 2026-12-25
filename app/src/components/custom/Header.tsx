@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Lock, Unlock, Menu, Settings, User as UserIcon, LogOut } from 'lucide-react';
+import { Lock, Unlock, Menu, Settings, User as UserIcon, LogOut, Wifi, WifiOff, LoaderCircle } from 'lucide-react';
 import appIcon from '/icon-192x192.png';
 import { Button } from '@/components/ui/button';
 import { useApp } from '@/contexts/AppContext';
@@ -11,6 +11,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { UnlockDialog } from '@/components/custom/UnlockDialog';
 
 interface HeaderProps {
@@ -20,8 +30,9 @@ interface HeaderProps {
 
 export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
   const { t } = useTranslation();
-  const { user, encryptionState, isLocked, lockApp, unlockApp, i2pStatus } = useApp();
+  const { user, encryptionState, isLocked, lockApp, unlockApp, i2pStatus, logout } = useApp();
   const [showUnlockDialog, setShowUnlockDialog] = useState(false);
+  const [showLogoutDialog, setShowLogoutDialog] = useState(false);
 
   const handleUnlock = async (passphrase: string): Promise<boolean> => {
     const success = await unlockApp(passphrase);
@@ -42,31 +53,29 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
     return encryptionState === 'encrypted' ? t('header.encrypted') : t('header.notEncrypted');
   };
 
+  /**
+   * Verbindungsstatus — Form UND Farbe tragen den Zustand, nicht nur die Farbe
+   * (Craft-Notiz „Struktur kodiert Information“).
+   */
   const getConnectionStatus = () => {
     if (i2pStatus?.samConnected) {
       return (
-        <span
-          className="h-2 w-2 rounded-full bg-teal-400"
-          aria-label={t('header.i2pConnected')}
-          role="status"
-        />
+        <span className="flex h-4 w-4 items-center justify-center" role="status" aria-label={t('header.i2pConnected')}>
+          <Wifi className="h-4 w-4 text-teal-400" aria-hidden="true" />
+        </span>
       );
     }
     if (i2pStatus?.samAvailable) {
       return (
-        <span
-          className="h-2 w-2 rounded-full bg-yellow-500"
-          aria-label={t('header.i2pConnecting')}
-          role="status"
-        />
+        <span className="flex h-4 w-4 items-center justify-center" role="status" aria-label={t('header.i2pConnecting')}>
+          <LoaderCircle className="h-4 w-4 animate-spin text-yellow-500" aria-hidden="true" />
+        </span>
       );
     }
     return (
-      <span
-        className="h-2 w-2 rounded-full bg-red-500"
-        aria-label={t('header.i2pDisconnected')}
-        role="status"
-      />
+      <span className="flex h-4 w-4 items-center justify-center" role="status" aria-label={t('header.i2pDisconnected')}>
+        <WifiOff className="h-4 w-4 text-red-500" aria-hidden="true" />
+      </span>
     );
   };
 
@@ -74,6 +83,11 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
     if (i2pStatus?.samConnected) return t('header.i2pConnected');
     if (i2pStatus?.samAvailable) return t('header.i2pConnecting');
     return t('header.i2pDisconnected');
+  };
+
+  const handleLogout = async () => {
+    setShowLogoutDialog(false);
+    await logout();
   };
 
   return (
@@ -84,18 +98,18 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
             variant="ghost"
             size="icon"
             onClick={onMenuClick}
-            className="lg:hidden"
+            className="md:hidden"
             aria-label={t('header.openMenu')}
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </Button>
           <div className="flex items-center gap-2">
             <img src={appIcon} alt="SecuChat" className="h-6 w-6" />
-            <span className="font-semibold text-lg">SecureChat</span>
+            <span className="font-semibold text-lg">SecuChat</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 sm:gap-4">
           {/* Connection Status */}
           <div
             className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -118,14 +132,13 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
             </span>
           </div>
 
-          {/* Quick Lock */}
+          {/* Quick Lock — auf Mobile ebenfalls erreichbar (FAB nur in der Liste) */}
           {user && !isLocked && (
             <Button
               variant="ghost"
               size="icon"
               onClick={lockApp}
-              aria-label={t('header.lock') ?? 'Sperren'}
-              className="hidden sm:inline-flex"
+              aria-label={t('header.lock')}
             >
               <Lock className="h-5 w-5" aria-hidden="true" />
             </Button>
@@ -164,7 +177,10 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem className="text-destructive">
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => setShowLogoutDialog(true)}
+                >
                   <LogOut className="h-4 w-4 mr-2" aria-hidden="true" />
                   {t('header.logout')}
                 </DropdownMenuItem>
@@ -173,6 +189,25 @@ export function Header({ onMenuClick, onSettingsClick }: HeaderProps) {
           )}
         </div>
       </header>
+
+      {/* Abmelden ist irreversibel und wird deshalb bestätigt (H4/FR-008) */}
+      <AlertDialog open={showLogoutDialog} onOpenChange={setShowLogoutDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('header.logoutConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('header.logoutConfirmDescription')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleLogout}
+              className="bg-destructive text-destructive-foreground hover:brightness-110"
+            >
+              {t('header.logout')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <UnlockDialog
         isOpen={showUnlockDialog}

@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Send, Image as ImageIcon, MoreVertical, Phone, Video, Shield, Check, CheckCheck, Clock, X, Download, Trash2, ShieldCheck, Paperclip } from 'lucide-react';
+import { Send, Image as ImageIcon, MoreVertical, Phone, Video, Shield, Check, CheckCheck, Clock, X, Download, Trash2, ShieldCheck, Paperclip, ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import appIcon from '/icon-192x192.png';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -46,7 +46,7 @@ import {
 
 export function ChatView() {
   const { t } = useTranslation();
-  const { activeChat, messages, sendMessage, sendFile, user, encryptionState, i2pStatus, deleteChat, decrypting } = useApp();
+  const { activeChat, setActiveChat, messages, sendMessage, sendFile, user, encryptionState, i2pStatus, deleteChat, decrypting } = useApp();
   const [messageText, setMessageText] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -56,6 +56,7 @@ export function ChatView() {
   const [isContactTyping, setIsContactTyping] = useState(false);
   const [fileTransferProgress, setFileTransferProgress] = useState<FileTransferProgress | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileTransferInputRef = useRef<HTMLInputElement>(null);
 
@@ -115,13 +116,23 @@ export function ChatView() {
   useEffect(() => {
     activeAddressRef.current = activeChat?.contact?.i2pAddress;
   }, [activeChat?.contact?.i2pAddress]);
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setMessageText(e.target.value);
     const addr = activeAddressRef.current;
     if (addr) {
       statusMessenger.sendTyping(addr);
     }
   }, []);
+
+  // Auto-Grow: das Eingabefeld waechst mit dem Text (max. 6 Zeilen) (M3/FR-017)
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxHeight = 24 * 6;
+    el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [messageText]);
 
   // Handle voice message recorded
   const handleVoiceRecorded = useCallback(async (voiceMsg: VoiceMessage) => {
@@ -229,15 +240,16 @@ export function ChatView() {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'sending':
-        return <Clock className="h-3 w-3 text-muted-foreground" aria-hidden="true" />;
+        return <Clock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
       case 'sent':
-        return <Check className="h-3 w-3 text-muted-foreground" aria-hidden="true" />;
+        return <Check className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
       case 'delivered':
-        return <CheckCheck className="h-3 w-3 text-muted-foreground" aria-hidden="true" />;
+        return <CheckCheck className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />;
       case 'read':
-        return <CheckCheck className="h-3 w-3 text-blue-500" aria-hidden="true" />;
+        // Gefüllte Form: „gelesen“ unterscheidet sich nicht NUR über die Farbe (M2/FR-016).
+        return <CheckCheck className="h-3.5 w-3.5 fill-current text-blue-500" aria-hidden="true" />;
       case 'failed':
-        return <Clock className="h-3 w-3 text-destructive" aria-hidden="true" />;
+        return <Clock className="h-3.5 w-3.5 text-destructive" aria-hidden="true" />;
       default:
         return null;
     }
@@ -296,6 +308,16 @@ export function ChatView() {
       {/* Chat Header */}
       <div className="h-16 border-b border-border flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-3">
+          {/* Zurück zur Chatliste — nur mobil; ab md ist die Sidebar der Rückweg */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden -ml-2"
+            onClick={() => setActiveChat(null)}
+            aria-label={t('common.back')}
+          >
+            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+          </Button>
           <div className="relative">
             <Avatar className="h-10 w-10" aria-label={t('chat.avatarOf', { name: activeChat.contact?.name })}>
               <AvatarFallback>{getInitials(activeChat.contact?.name || '??')}</AvatarFallback>
@@ -330,7 +352,7 @@ export function ChatView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2">
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -451,14 +473,14 @@ export function ChatView() {
 
                         {/* Text message */}
                         {message.type !== 'image' && (
-                          <p className="text-sm whitespace-pre-wrap break-words">
+                          <p className="text-base md:text-sm whitespace-pre-wrap break-words">
                             {message.decryptedContent || t('chat.encryptedPlaceholder')}
                           </p>
                         )}
                       </div>
                       <div
                         className={`flex items-center gap-1 mt-1 ${isOwn ? 'justify-end' : 'justify-start'}`}
-                        aria-label={isOwn ? `Status: ${getStatusLabel(message.status)}` : undefined}
+                        aria-label={isOwn ? t('chat.messageStatus', { status: getStatusLabel(message.status) }) : undefined}
                       >
                         <span className="text-xs text-muted-foreground">
                           {formatMessageTime(message.timestamp)}
@@ -566,12 +588,14 @@ export function ChatView() {
           >
             <Paperclip className="h-5 w-5" aria-hidden="true" />
           </Button>
-          <Input
+          <Textarea
+            ref={textareaRef}
             placeholder={t('chat.messagePlaceholder')}
             value={messageText}
             onChange={handleInputChange}
             onKeyDown={handleKeyDown}
-            className="flex-1"
+            rows={1}
+            className="max-h-40 min-h-[44px] flex-1 resize-none py-3 field-sizing-fixed"
             disabled={encryptionState !== 'encrypted'}
             aria-label={t('chat.enterMessage')}
           />
@@ -606,7 +630,7 @@ export function ChatView() {
       {/* Image Viewer Dialog */}
       <Dialog open={!!selectedImage} onOpenChange={() => setSelectedImage(null)}>
         <DialogContent className="max-w-4xl p-0">
-          <DialogTitle className="sr-only">Image viewer</DialogTitle>
+          <DialogTitle className="sr-only">{t('chat.imageViewer')}</DialogTitle>
           {selectedImage && (
             <div className="relative">
               <img
