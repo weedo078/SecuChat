@@ -23,7 +23,11 @@ export interface StreamFactoryOptions {
 }
 
 export class SamStreamFactory {
-  constructor(private readonly opts: StreamFactoryOptions) {}
+  private readonly opts: StreamFactoryOptions;
+
+  constructor(opts: StreamFactoryOptions) {
+    this.opts = opts;
+  }
 
   /** Opens a fresh stream socket and performs the CONNECT dance. */
   async connect(destB64: string, timeoutMs = this.opts.dialTimeoutMs ?? DEFAULT_DIAL_TIMEOUT_MS): Promise<StreamConn> {
@@ -276,7 +280,11 @@ export class ContactStreamCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly inFlight = new Map<string, Promise<StreamConn>>();
 
-  constructor(private readonly opts: ContactStreamCacheOptions) {}
+  private readonly opts: ContactStreamCacheOptions;
+
+  constructor(opts: ContactStreamCacheOptions) {
+    this.opts = opts;
+  }
 
   async get(peerB32: string): Promise<StreamConn> {
     const existing = this.entries.get(peerB32);

@@ -12,7 +12,6 @@ import type {
   StreamConn,
   Unsubscribe
 } from './contract.js';
-import { makeRawConn } from '../sam/stream.js';
 
 export interface NodeAdapterOptions {
   /** SAM host. Default 127.0.0.1 — never expose SAM beyond localhost. */

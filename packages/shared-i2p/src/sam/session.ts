@@ -48,8 +48,10 @@ export class ControlChannel {
   private readonly offData: Unsubscribe;
   private readonly offEnd: Unsubscribe;
   private readonly offError: Unsubscribe;
+  private readonly socket: DuplexSocket;
 
-  constructor(private readonly socket: DuplexSocket, opts: ControlChannelOptions = {}) {
+  constructor(socket: DuplexSocket, opts: ControlChannelOptions = {}) {
+    this.socket = socket;
     this.requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.offData = socket.onData((chunk: Bytes) => this.onChunk(chunk));
     this.offEnd = socket.onEnd(() => this.handleClose(undefined));
