@@ -10,9 +10,12 @@ description: "Task list for 003-interop-proof"
 
 **Stand (Branch `003-interop-proof`)**: Phasen 1–3 umgesetzt. Der CI-Job
 `interop-i2p` läuft auf jedem PR gegen `001-unified-i2p-connectivity` /
-`003-interop-proof` und gegen `main` / `develop` — und ist grün: beide
-echten i2pd antworten mit `HELLO REPLY RESULT=OK`, der msg→ack-Nachweis
-liegt bei 50–60 ms (SLA 10 s).
+`003-interop-proof` und gegen `main` / `develop`. Der Job war zuletzt
+rot — nicht am Interop-Nachweis selbst, sondern am Boot der Router: das
+Boot-Skript meldete den laufenden Router als tot ("i2pd-a laeuft nicht
+(PID='')"), startete im Fallback einen zweiten Router auf denselben Ports
+("bind: Address already in use") und brach ab (T019). Der msg→ack-Nachweis
+über den Mock-Router (localhost) liegt bei 50–60 ms (SLA 10 s).
 
 Der erste Lauf gegen echtes i2pd hat vier echte Protokoll-Divergenzen
 aufgedeckt (Beleg: i2pd 2.59.0, `libi2pd_client/SAM.h` und `SAM.cpp`):
@@ -91,7 +94,10 @@ Real-Tunnels — die Optionen setzt nur der Nachweis. Abgesichert durch
 - [x] T014 Router-Logs im Fehlerfall ausgeben (Diagnose)
 - [x] T015 Boot-Block nach `scripts/ci/i2pd-ci.sh` ausgelagert: `--reseed.file=` auf einen nicht existierenden Pfad (kein Reseed, kein Netz), Port-Wartezeit per `/dev/tcp`-Verbindungsversuch, Neustart-Reserve; Handshake-Step mit einem Wiederholungsversuch nach Router-Neustart
 - [x] T016 CI-Router mit `--sam.singlethread=false`: ohne Peers blockiert die Tunnelsuche sonst den SAM-Thread und `SESSION CREATE` antwortet nie (70-s-Timeout)
-- [x] T017 Null-Hop-Session fuer den Real-Modus: `inbound.length=0` / `outbound.length=0` — ohne I2P-Netz erzeugt i2pd Zero-Hops-Tunnel, die Destination wird „ready", und der Router antwortet mit `SESSION STATUS RESULT=OK` (Ready-Regel: `libi2pd/Destination.h:151`). `SamClientOptions.sessionOptions` reicht die Optionen unveraendert durch; der CI-Step prueft zusaetzlich „Destination: Local address" im Router-Log (Beweis, dass der echte i2pd die `SESSION CREATE` verarbeitet hat)
+- [x] T017 Null-Hop-Session fuer den Real-Modus: `inbound.length=0` / `outbound.length=0` — ohne I2P-Netz erzeugt i2pd Zero-Hops-Tunnel, die Destination wird „ready“, und der Router antwortet mit `SESSION STATUS RESULT=OK` (Ready-Regel: `libi2pd/Destination.h:151`). `SamClientOptions.sessionOptions` reicht die Optionen unveraendert durch; der CI-Step weist die Antwort im Router-Log nach („SESSION STATUS RESULT=OK“)
+- [x] T018 Nachweis nur von unseren Routern: `apt-get install i2pd` kann einen Distro-Dienst starten, der den SAM-Port 7656 belegt — unser Router-A bindet ihn dann nicht (`bind: Address already in use`) und der Client spricht mit dem Fremdprozess. Gegenmassnahmen: Dienst stoppen/deaktivieren und alle i2pd-Prozesse vor dem Boot beenden; `boot_router` prueft die eigene SAM-Bridge im Log; `wait_for_sam` prueft die Port-Ownership per PID (`ss -ltnp`)
+
+- [x] T019 CI-Fixes nach dem Dependabot-Major-Bump (#230): (a) `scripts/ci/i2pd-ci.sh` — Router-PID und Lebenszeichen jetzt per `sudo` (ohne `sudo` sieht der Runner die Prozesse des Users `i2pd` nicht, und `kill -0` scheitert an EPERM), die PID-Datei im Datadir als Primaerquelle, und jeder Start beendet zuerst Reste eines Vorgaenger-Routers mit demselben Datadir (sonst bindet der zweite Router die Ports nicht); (b) `electron/tsconfig.json` — TypeScript 7 hat `moduleResolution=node10` und `baseUrl` entfernt (TS5108/TS5102), jetzt `NodeNext`/`NodeNext` mit `paths` relativ zur tsconfig; (c) Legacy-I2CP-Code auf die neuen @noble-Majors geportet (ed25519 v3: `randomSecretKey`, `ed.hashes.sha512` statt `ed.etc.sha512Sync`; hashes v2: `@noble/hashes/sha2.js`) und die vitest-5-Mocks (`vi.fn`) wieder konstruierbar gemacht
 
 ## Phase 3: Dokumentation
 

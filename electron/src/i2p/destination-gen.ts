@@ -1,5 +1,5 @@
 import * as ed from '@noble/ed25519';
-import { sha256 } from '@noble/hashes/sha256';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { toBase32 } from '../utils/base32';
 
 /**
@@ -37,9 +37,9 @@ export interface Destination {
 export async function generateEd25519Destination(): Promise<Destination> {
   // Generate two independent Ed25519 keypairs — encryption and signing
   // must NOT be derived from each other per I2P IdentityEx spec.
-  const encPriv = ed.utils.randomPrivateKey();
+  const encPriv = ed.utils.randomSecretKey();
   const encPub = await ed.getPublicKeyAsync(encPriv);
-  const signPriv = ed.utils.randomPrivateKey();
+  const signPriv = ed.utils.randomSecretKey();
   const signPub = await ed.getPublicKeyAsync(signPriv);
 
   const privKey = new Uint8Array(128);

@@ -27,7 +27,7 @@ const RFC8032_SEED = new Uint8Array([
 function makeTestIdentity(): IdentityEx {
   // 128-byte-Blob: encPriv(32) + encPub(32) + signPriv(32) + signPub(32)
   const blob = new Uint8Array(128);
-  const encPriv = ed.utils.randomPrivateKey();
+  const encPriv = ed.utils.randomSecretKey();
   const encPub = ed.getPublicKey(encPriv);
   const signPriv = new Uint8Array(RFC8032_SEED); // deterministisch
   const signPub = ed.getPublicKey(signPriv);

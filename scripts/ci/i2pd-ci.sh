@@ -110,12 +110,69 @@ install_apparmor_override() {
   fi
 }
 
+# ── Prozess-Hilfen ──────────────────────────────────────────────────────────
+# Der Router laeuft als eigener Linux-User ("i2pd"). Ohne sudo sieht der
+# Runner den Prozess nicht (procfs-Sichtbarkeit), und "kill -0" gegen
+# einen Prozess eines fremden Users scheitert an EPERM. Genau daran
+# scheiterte der Nachweis: der Router laeuft, wurde aber als tot
+# gemeldet ("i2pd-a laeuft nicht (PID='')"), der Fallback startete einen
+# zweiten Router auf denselben Ports ("bind: Address already in use") —
+# und der Job wurde rot. Deshalb: Prozesssuche UND Lebenszeichen per sudo.
+router_pid() {
+  # Eigene Variablennamen (rp_*): unter "set -u" kollidiert ein Name, den
+  # der Aufrufer ebenfalls benutzt, mit "unbound variable".
+  rp_datadir="$1"
+  rp_pid=""
+  # Primaerquelle: die PID-Datei, die i2pd selbst in sein Datadir schreibt.
+  if sudo test -f "$rp_datadir/i2pd.pid"; then
+    rp_pid="$(sudo cat "$rp_datadir/i2pd.pid" 2>/dev/null | tr -cd '0-9')"
+  fi
+  # Fallback: Prozessliste. "ps -C i2pd" filtert nach dem Prozessnamen
+  # und trifft damit weder sudo noch das Suchkommando selbst.
+  if [ -z "$rp_pid" ]; then
+    rp_pid="$(sudo ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$rp_datadir" | head -n 1 | awk '{print $1}' || true)"
+  fi
+  echo "$rp_pid"
+}
+
+# Lebenszeichen des Routers (sudo noetig, s. router_pid).
+router_alive() {
+  ra_pid="$1"
+  [ -n "$ra_pid" ] || return 1
+  sudo kill -0 "$ra_pid" 2>/dev/null
+}
+
+# Beendet alle i2pd-Prozesse, die zu einem Datadir gehoeren.
+stop_router_for_datadir() {
+  sr_datadir="$1"
+  sr_pids="$(sudo ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$sr_datadir" | awk '{print $1}' || true)"
+  [ -n "$sr_pids" ] || return 0
+  echo "::warning::Reste eines Vorgaenger-Routers fuer $sr_datadir werden beendet (PID: $sr_pids)"
+  for sr_p in $sr_pids; do
+    sudo kill "$sr_p" 2>/dev/null || true
+  done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sr_pids="$(sudo ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$sr_datadir" | awk '{print $1}' || true)"
+    [ -z "$sr_pids" ] && return 0
+    sleep 1
+  done
+  for sr_p in $sr_pids; do
+    sudo kill -9 "$sr_p" 2>/dev/null || true
+  done
+  sleep 1
+}
+
 # ── Router ──────────────────────────────────────────────────────────────────
 # Startet einen Router. Rueckgabe 0 = laeuft, 1 = innerhalb der 3-s-Kontrolle
 # gestorben.
 boot_router() {
   name="$1"; sam_port="$2"; udp_port="$3"; tcp_port="$4"; ssu_port="$5"
   datadir="/var/lib/i2pd/ct-$name"
+  # Reste eines Vorgaenger-Routers mit diesem Datadir beenden, BEVOR das
+  # Datadir neu belegt wird: sonst bindet der neue Router die Ports
+  # nicht ("bind: Address already in use") und der Nachweis wuerde gegen
+  # den alten Prozess laufen.
+  stop_router_for_datadir "$datadir"
   sudo rm -rf "$datadir"
   sudo install -d -o i2pd -g "$ROUTER_GROUP" -m 750 "$datadir"
   # Leere Config-Datei: so wird keine Distro-Config (/etc/i2pd/i2pd.conf)
@@ -134,12 +191,22 @@ boot_router() {
   sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --sam.singlethread=false --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=debug --reseed.file="$datadir/no-reseed.su3" > "$HOME/i2pd-$name.log" 2>&1 &
   pid=$!
   echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
-  sleep 3
   # Echte i2pd-PID (nicht die sudo-PID): "sudo -u i2pd i2pd ..." startet
-  # sudo als Vorgaenger, darum ist $! nicht der Router-Prozess.
-  i2pd_pid="$(ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$datadir" | head -n 1 | awk '{print $1}')"
-  if [ -z "$i2pd_pid" ] || ! kill -0 "$i2pd_pid" 2>/dev/null; then
+  # sudo als Vorgaenger, darum ist $! nicht der Router-Prozess. Die PID
+  # wird jetzt per sudo ermittelt (router_pid) und bis zu 10 s auf den
+  # Prozess gewartet — nach dem Start braucht der Router kurz, bis er
+  # als Prozess sichtbar ist.
+  i2pd_pid=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    i2pd_pid="$(router_pid "$datadir")"
+    if [ -n "$i2pd_pid" ] && router_alive "$i2pd_pid"; then
+      break
+    fi
+    sleep 1
+  done
+  if [ -z "$i2pd_pid" ] || ! router_alive "$i2pd_pid"; then
     echo "::error::i2pd-$name laeuft nicht (PID='$i2pd_pid')"
+    grep -E "SAM bridge|bind:|Exception|Clients:|critical" "$HOME/i2pd-$name.log" | tail -10 || true
     return 1
   fi
   echo "$i2pd_pid" > "$RUNNER_TMP/i2pd-$name.i2pd.pid"

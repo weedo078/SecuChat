@@ -1,0 +1,3 @@
+# Shell-Skripte brauchen LF-Zeilenenden — CRLF ist auf dem Linux-Runner
+# ein Syntaxfehler (siehe scripts/ci/i2pd-ci.sh).
+*.sh text eol=lf
