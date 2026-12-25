@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promises as fs } from 'node:fs';
 import * as net from 'node:net';
 import { app } from 'electron';
 import type {
@@ -9,6 +8,8 @@ import type {
   SamClientStatus
 } from '@secuchat/shared-i2p';
 import type { createLineTransport } from '@secuchat/shared-i2p';
+import { loadSamIdentity, saveSamIdentity } from './sam-identity';
+
 import type { createNodeAdapter } from '@secuchat/shared-i2p/adapters/node';
 
 /**
@@ -46,17 +47,49 @@ import type { createNodeAdapter } from '@secuchat/shared-i2p/adapters/node';
 interface SharedI2pModule {
   SamClient: typeof SamClient;
   createLineTransport: typeof createLineTransport;
+}
+
+/**
+ * Node-Adapter — ein eigenes Modul.
+ *
+ * Der Index (index.js) ist bewusst plattformneutral: er exportiert den
+ * Node-Adapter NICHT, weil er sonst node:net in den Web-/PWA-Bundle zöge.
+ * Fuer den Electron-Main-Prozess ist der Adapter aber zwingend noetig — er
+ * liefert den TCP-Socket fuer den SAM-Handshake.
+ *
+ * Vorher stand createNodeAdapter im SharedI2pModule-Interface (der Typ kam
+ * aus einem type-only Import des Subpfads) und wurde zur Laufzeit aus
+ * index.js gelesen. Der TypeScript-Typ taeuschte, weil das Modul per
+ * `as unknown as` gecastet wurde: zur Laufzeit war der Wert undefined,
+ * der SAM-Handshake lief nie an — die App meldete dauerhaft 'kein Router',
+ * obwohl der Router bereit lauschte.
+ */
+interface SharedI2pNodeModule {
   createNodeAdapter: typeof createNodeAdapter;
 }
 
 let sharedModule: Promise<SharedI2pModule> | null = null;
+let sharedNodeModule: Promise<SharedI2pNodeModule> | null = null;
 
-function sharedDistEntry(): string {
+/** Basisordner des shared-i2p (gepackt: resources/shared-i2p). */
+function sharedDistBase(): string {
   if (app.isPackaged) {
-    return join(process.resourcesPath, 'shared-i2p', 'index.js');
+    return join(process.resourcesPath, 'shared-i2p');
   }
   // Dev: electron/dist/i2p/sam-shared.js → Repo-Root/packages/shared-i2p/dist
-  return join(__dirname, '..', '..', '..', 'packages', 'shared-i2p', 'dist', 'index.js');
+  return join(__dirname, '..', '..', '..', 'packages', 'shared-i2p', 'dist');
+}
+
+function sharedDistEntry(): string {
+  return join(sharedDistBase(), 'index.js');
+}
+
+/**
+ * Pfad zum Node-Adapter (Subpath-Export `adapters/node-adapter.js`).
+ * Exportiert fuer den Regressionstest.
+ */
+export function sharedNodeAdapterEntry(): string {
+  return join(sharedDistBase(), 'adapters', 'node-adapter.js');
 }
 
 async function loadSharedModule(): Promise<SharedI2pModule> {
@@ -77,6 +110,28 @@ async function loadSharedModule(): Promise<SharedI2pModule> {
   return sharedModule;
 }
 
+/**
+ * Laedt den Node-Adapter aus dem Subpath-Export. Fehlt er, gibt es einen
+ * klaren Fehler statt 'createNodeAdapter is not a function'.
+ */
+async function loadSharedNodeModule(): Promise<SharedI2pNodeModule> {
+  if (!sharedNodeModule) {
+    sharedNodeModule = (async () => {
+      const entry = sharedNodeAdapterEntry();
+      const mod = (await import(pathToFileURL(entry).href)) as unknown as SharedI2pNodeModule;
+      if (typeof mod.createNodeAdapter !== 'function') {
+        throw new Error(
+          'shared-i2p Node-Adapter fehlt: ' +
+            entry +
+            ' — bitte "npm run build:dist" in packages/shared-i2p ausfuehren.',
+        );
+      }
+      return mod;
+    })();
+  }
+  return sharedNodeModule;
+}
+
 // ─── Konstanten ──────────────────────────────────────────────────────────────
 
 /** SAM v3.1 endpoint of the local router (i2pd / Java I2P with SAM enabled). */
@@ -93,8 +148,13 @@ const AVAILABILITY_RETRY_DELAYS_MS: readonly number[] = [0, 3_000, 7_000, 15_000
 /** Warten auf den ersten `ready`-Status nach start(). */
 const START_READY_TIMEOUT_MS = 60_000;
 
-/** SAM-Identität (priv destination, base64) im userData-Ordner. */
-const IDENTITY_FILE = 'sam_identity.b64';
+/**
+ * SAM-Identität im userData-Ordner — priv UND oeffentlich (siehe
+ * sam-identity.ts). Nur der private Key war zu wenig: i2pd antwortet auf
+ * SESSION CREATE mit dem privaten Key, und ohne den oeffentlichen kann
+ * der Client die Destination nicht bestimmen ('SESSION STATUS without
+ * public destination') — die Session fiel dann dauerhaft ab.
+ */
 
 interface BufferedEvent {
   name: string;
@@ -189,14 +249,16 @@ export class SamSharedPlugin {
     }
 
     const mod = await loadSharedModule();
-    const identityPrivB64 = await this.loadIdentity();
+    const nodeMod = await loadSharedNodeModule();
+    const identity = await loadSamIdentity(app.getPath('userData'));
 
     const client = new mod.SamClient({
       transport: mod.createLineTransport({
-        socketFactory: mod.createNodeAdapter({ host, port }),
+        socketFactory: nodeMod.createNodeAdapter({ host, port }),
       }),
       sessionId: nickname,
-      destPrivB64: identityPrivB64 ?? undefined,
+      destPrivB64: identity?.privB64,
+      destPubB64: identity?.pubB64,
       onEvent: (event) => this.onClientEvent(event),
       log: (level, msg) => {
         const line = `[SamShared] ${msg}`;
@@ -349,9 +411,13 @@ export class SamSharedPlugin {
         this.emitOrBuffer('i2pStatus', { connected: true, b32Address: event.b32 });
         break;
       case 'destination-generated':
-        // Frische Identität — persistieren, damit der b32 über Neustarts
-        // stabil bleibt (Nur-erster-Gewinnt, Parität zum Legacy-Store).
-        void this.saveIdentity(event.privB64).catch((error) => {
+        // Frische Identitaet — BEIDE Haelften persistieren, damit der b32
+        // ueber Neustarts stabil bleibt und der Restore die oeffentliche
+        // Destination kennt (sonst bricht die Session ab).
+        void saveSamIdentity(app.getPath('userData'), {
+          privB64: event.privB64,
+          pubB64: event.destB64,
+        }).catch((error) => {
           console.error('[SamShared] identity persist failed:', error);
         });
         break;
@@ -450,29 +516,9 @@ export class SamSharedPlugin {
     }
   }
 
-  // ─── Identität (SAM-Format, userData/sam_identity.b64) ────────────────
-
-  private identityPath(): string {
-    return join(app.getPath('userData'), IDENTITY_FILE);
-  }
-
-  private async loadIdentity(): Promise<string | null> {
-    try {
-      const raw = (await fs.readFile(this.identityPath(), 'utf8')).trim();
-      return raw.length > 0 ? raw : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async saveIdentity(privB64: string): Promise<void> {
-    // Nur schreiben, wenn noch keine Identität existiert — das erste
-    // destination-generated gewinnt (Parität zum Legacy-Store).
-    const existing = await this.loadIdentity();
-    if (existing) return;
-    await fs.writeFile(this.identityPath(), privB64, 'utf8');
-    console.log('[SamShared] SAM-Identität persistiert (b32 folgt mit ready).');
-  }
+  // ─── Identität (SAM-Format, userData/sam_identity*.b64) ────────────────
+// Die Persistenz liegt in sam-identity.ts (testbar, siehe dort die
+// Begruendung, warum der oeffentliche Schluessel Pflicht ist).
 
   // ─── Ring-Buffer (identische Semantik wie I2PPlugin) ─────────────────
 

@@ -24,6 +24,11 @@
       "from": "../packages/shared-i2p/dist",
       "to": "shared-i2p",
       "filter": ["**/*"]
+    },
+    {
+      "from": "scripts",
+      "to": "scripts",
+      "filter": ["setup-i2p.ps1", "setup-i2p.sh"]
     }
   ],
   "publish": [],
@@ -39,14 +44,37 @@
     "target": [
       { "target": "nsis", "arch": ["x64"] }
     ],
-    "icon": "build/icon.ico",
+    "icon": "../app/public/icon-512x512.png",
     "artifactName": "${productName}.Setup.${version}.${ext}",
-    "requestedExecutionLevel": "requireAdministrator"
+    "requestedExecutionLevel": "asInvoker",
+    "extraResources": [
+      {
+        "from": "../app/dist",
+        "to": "app",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../packages/shared-i2p/dist",
+        "to": "shared-i2p",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "scripts",
+        "to": "scripts",
+        "filter": ["setup-i2p.ps1", "setup-i2p.sh"]
+      },
+      {
+        "from": "resources/i2pd",
+        "to": "i2pd",
+        "filter": ["**/*"]
+      }
+    ]
   },
   "nsis": {
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
-    "include": "installer.nsh"
+    "perMachine": false,
+    "allowElevation": false
   }
 }

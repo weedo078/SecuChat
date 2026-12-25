@@ -26,9 +26,15 @@ describe('IdentityStore', () => {
     expect(loaded).toEqual(privKey);
   });
 
-  it('save() throws on permission denied', async () => {
-    const badPath = '/root/forbidden/i2p-identity.bin';
-    const badStore = new IdentityStore(badPath);
+  it('save() rejects when the target path is not writable', async () => {
+    // Plattformneutral: ein regulaeres File als Elternordner — jeder
+    // Schreibversuch darunter scheitert (ENOTDIR) unter Windows wie unter
+    // Linux. Der frueher hart kodierte Pfad '/root/forbidden/...' war unter
+    // Windows beschreibbar (C:\root\forbidden) und liess den Test dort
+    // fehlschlagen.
+    const blocker = join(tmpdir(), `i2p-identity-blocker-${Date.now()}.bin`);
+    await fs.writeFile(blocker, 'blocker');
+    const badStore = new IdentityStore(join(blocker, 'i2p-identity.bin'));
     await expect(badStore.save(new Uint8Array(10))).rejects.toThrow();
   });
 

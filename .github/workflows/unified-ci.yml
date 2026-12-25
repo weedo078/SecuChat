@@ -141,6 +141,25 @@ jobs:
         working-directory: ./app
         run: npm run build
 
+      # Die Electron-Unit-Tests (u.a. der Router-Sidecar aus Spec 007)
+      # liefen bisher nirgends — sie jetzt hier mitzufahren schuetzt die
+      # Protokoll- und Router-Schicht vor Regressionen.
+      - name: Install Electron deps
+        working-directory: ./electron
+        run: npm ci --no-audit --no-fund
+
+      # Der Electron-Test laedt den shared-i2p-DIST-Build zur Laufzeit
+      # (Electron laedt shared-i2p aus extraResources). Ohne diesen
+      # Build schlug der SAM-Handshake-Test auf CI fehl (der Import
+      # fand die dist-Dateien nicht).
+      - name: Install shared-i2p dependencies
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
+      - name: Electron unit tests
+        working-directory: ./electron
+        run: npm test
+
   # ═══════════════════════════════════════════════════════════════
   # INTEROP PROOF (Spec 003) — FR-001 / SC-001 / SC-002
   #
@@ -379,11 +398,56 @@ jobs:
         working-directory: ./packages/shared-i2p
         run: npm ci --no-audit --no-fund
 
+      # EBUSY beim Kopieren nach win-unpacked: der Defender-Scan des
+      # Windows-Runners sperrt die Datei genau waehrend des Kopierens
+      # (dieselbe Fehlerklasse wie lokal). Der Build bricht ab, obwohl am
+      # Code nichts falsch ist — deshalb bis zu drei Versuche mit Pause.
+      # Bewusst KEINE Defender-Ausnahme (SC-003: kein ausgelieferter Code
+      # aendert die Defender-Konfiguration).
       - name: Build Electron (Windows)
         working-directory: ./electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run dist:win
+          # Spec 007 / FR-011: Signatur-Anschlussstelle. Ohne die Secrets
+          # bleibt electron-builder bei unsignierten Builds (leere Werte
+          # werden als 'nicht gesetzt' behandelt) — der Installer laeuft
+          # dann weiterhin ohne UAC, meldet aber 'Unbekannter Herausgeber'.
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          $max = 3
+          for ($i = 1; $i -le $max; $i++) {
+            Write-Host "=== electron-builder Versuch $i von $max ==="
+            npm run dist:win
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "::warning::Versuch $i fehlgeschlagen (Exit $LASTEXITCODE) — EBUSY durch den Defender-Scan ist transient."
+            if (Test-Path release/win-unpacked) {
+              Remove-Item -Recurse -Force release/win-unpacked -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Seconds 20
+          }
+          exit 1
+
+      # Spec 007 / SC-001: Der Windows-Build MUSS den I2P-Router mit
+      # ausliefern. Ohne diesen Schritt faellt genau der Fehler durch, den
+      # die Spec beschreibt: 'der Windows-Build installiert I2P nicht'.
+      - name: Verify bundled I2P router
+        shell: pwsh
+        run: |
+          $paths = @(
+            'electron/release/win-unpacked/resources/i2pd/i2pd.exe',
+            'electron/release/win-unpacked/resources/i2pd/i2pd.conf',
+            'electron/release/win-unpacked/resources/i2pd/certificates',
+            'electron/release/win-unpacked/resources/scripts/setup-i2p.ps1'
+          )
+          foreach ($p in $paths) {
+            if (-not (Test-Path $p)) {
+              Write-Output ('::error::Fehlt im Windows-Paket: ' + $p)
+              exit 1
+            }
+          }
+          Write-Output '::notice::i2pd-Router + Setup-Skripte im Windows-Paket vorhanden.'
 
       - name: Rename artifact with PR number
         shell: pwsh
@@ -747,11 +811,51 @@ jobs:
         working-directory: ./packages/shared-i2p
         run: npm ci --no-audit --no-fund
 
+      # EBUSY beim Kopieren nach win-unpacked: der Defender-Scan des
+      # Windows-Runners sperrt die Datei genau waehrend des Kopierens
+      # (dieselbe Fehlerklasse wie im PR-Job). Deshalb bis zu drei
+      # Versuche mit Pause. Bewusst KEINE Defender-Ausnahme (SC-003).
       - name: Build Electron
         working-directory: ./electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm ci && npm run build && npx electron-builder --win --publish never
+          # Spec 007 / FR-011: Signatur-Anschlussstelle (siehe PR-Job).
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          npm ci
+          $max = 3
+          for ($i = 1; $i -le $max; $i++) {
+            Write-Host "=== electron-builder Versuch $i von $max ==="
+            npm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npx electron-builder --win --publish never
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "::warning::Versuch $i fehlgeschlagen (Exit $LASTEXITCODE) — EBUSY durch den Defender-Scan ist transient."
+            if (Test-Path release/win-unpacked) {
+              Remove-Item -Recurse -Force release/win-unpacked -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Seconds 20
+          }
+          exit 1
+
+      - name: Verify bundled I2P router
+        shell: pwsh
+        run: |
+          $paths = @(
+            'electron/release/win-unpacked/resources/i2pd/i2pd.exe',
+            'electron/release/win-unpacked/resources/i2pd/i2pd.conf',
+            'electron/release/win-unpacked/resources/i2pd/certificates',
+            'electron/release/win-unpacked/resources/scripts/setup-i2p.ps1'
+          )
+          foreach ($p in $paths) {
+            if (-not (Test-Path $p)) {
+              Write-Output ('::error::Fehlt im Windows-Paket: ' + $p)
+              exit 1
+            }
+          }
+          Write-Output '::notice::i2pd-Router + Setup-Skripte im Windows-Paket vorhanden.'
 
       - uses: actions/upload-artifact@v7
         with:
