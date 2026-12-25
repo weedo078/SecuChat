@@ -180,7 +180,8 @@ export class MockSamRouter {
         const dest = await this.generateDestination(reply.kv['SIGNATURE_TYPE']);
         this.privToPub.set(dest.privB64, { pub: dest.pubB64, b32: dest.b32 });
         this.b32Index.set(dest.b32, dest.pubB64);
-        this.reply(ctx, `DEST REPLY RESULT=OK PUB=${dest.pubB64} PRIV=${dest.privB64}`);
+        // i2pd 2.59: "DEST REPLY PUB=%s PRIV=%s" — OHNE RESULT= (libi2pd_client/SAM.h).
+        this.reply(ctx, `DEST REPLY PUB=${dest.pubB64} PRIV=${dest.privB64}`);
         return true;
       }
       case 'SESSION CREATE': {
@@ -202,7 +203,8 @@ export class MockSamRouter {
         this.privToPub.set(session.privB64, { pub: session.pubB64, b32: session.b32 });
         this.privToSession.set(session.privB64, id);
         this.lastSessionOptions = session.options;
-        this.reply(ctx, `SESSION STATUS RESULT=OK DEST=${session.pubB64}`);
+        // i2pd 2.59: "SESSION STATUS RESULT=OK DESTINATION=%s" (libi2pd_client/SAM.h).
+        this.reply(ctx, `SESSION STATUS RESULT=OK DESTINATION=${session.pubB64}`);
         return true;
       }
       case 'NAMING LOOKUP': {

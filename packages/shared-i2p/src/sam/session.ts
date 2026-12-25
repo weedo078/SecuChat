@@ -15,6 +15,7 @@ import {
   SamProtocolError,
   SamTimeoutError,
   expectOk,
+  expectOkOptional,
   parseSamLine,
   type DestReply,
   type NamingReply,
@@ -171,7 +172,7 @@ export async function destGenerate(
 ): Promise<DestReply> {
   const sig = opts.signatureType ?? '7';
   const reply = await control.request(`DEST GENERATE SIGNATURE_TYPE=${sig}`);
-  expectOk(reply, 'DEST GENERATE');
+  expectOkOptional(reply, 'DEST GENERATE');
   const pub = reply.kv['PUB'];
   const priv = reply.kv['PRIV'];
   if (!pub || !priv) {
@@ -199,8 +200,10 @@ export async function sessionCreate(control: ControlChannel, opts: SessionCreate
   for (const [k, v] of Object.entries(options)) parts.push(`${k}=${v}`);
   const reply = await control.request(parts.join(' '));
   expectOk(reply, 'SESSION CREATE');
-  const dest = reply.kv['DEST'];
-  if (!dest) throw new SamProtocolError('SESSION STATUS without DEST');
+  // i2pd 2.59: "SESSION STATUS RESULT=OK DESTINATION=%s" (libi2pd_client/SAM.h).
+  // Manche mobilen SAM-Implementierungen antworten stattdessen mit "DEST".
+  const dest = reply.kv['DESTINATION'] ?? reply.kv['DEST'];
+  if (!dest) throw new SamProtocolError('SESSION STATUS without DESTINATION');
   return { id: opts.id, destB64: dest, kv: reply.kv };
 }
 

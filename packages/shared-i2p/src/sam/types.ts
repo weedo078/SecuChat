@@ -144,3 +144,18 @@ export function expectOk(reply: SamReply, context: string): SamKv {
   }
   return reply.kv;
 }
+
+/**
+ * SAM v3.1 — `DEST REPLY` traegt bei Erfolg KEIN `RESULT=`:
+ * i2pd antwortet `DEST REPLY PUB=<pub> PRIV=<priv>`
+ * (libi2pd_client/SAM.h, i2pd 2.59.0); der Fehlerfall lautet
+ * `DEST REPLY RESULT=I2P_ERROR`. Ein fehlendes RESULT ist hier also kein
+ * Fehler — ein explizites, ungleich OK schon.
+ */
+export function expectOkOptional(reply: SamReply, context: string): SamKv {
+  const result = reply.kv['RESULT'];
+  if (result !== undefined && result !== 'OK') {
+    throw new SamError(result, `${context} failed: ${result}`, reply.kv);
+  }
+  return reply.kv;
+}
