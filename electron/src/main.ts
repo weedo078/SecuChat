@@ -1,4 +1,15 @@
-import { app, BrowserWindow, ipcMain, shell, dialog, protocol, session } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  shell,
+  dialog,
+  protocol,
+  session,
+  Menu,
+  MenuItem,
+  type MenuItemConstructorOptions,
+} from 'electron';
 import { join, normalize } from 'path';
 import { existsSync } from 'fs';
 import { autoUpdater } from 'electron-updater';
@@ -67,6 +78,146 @@ if (!existsSync(indexHtmlPath)) {
 
 // ─── Window ─────────────────────────────────────────────────────────────────
 
+// ─── App-Menüleiste & Kontextmenü (H6 / FR-010) ─────────────────────────────
+//
+// Das Menü kennt ausschließlich BEFEHLSNAMEN — die Logik bleibt im Renderer
+// (Kanal `menu:command`). Rollen (Copy/Paste/Undo …) liefert Electron selbst.
+
+/** Schickt einen Menübefehl an alle Renderer. */
+function sendMenuCommand(command: string): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue;
+    win.webContents.send('menu:command', command);
+  }
+}
+
+/**
+ * Menüleiste mit allen Kernbefehlen der App.
+ *
+ * Beschriftungen auf Englisch (Electron-/Windows-Konvention, unabhängig von der
+ * App-Sprache). Shortcuts: Strg+N (neuer Chat), Strg+F (Suche), Strg+L (sperren).
+ */
+function buildApplicationMenu(): void {
+  const isMac = process.platform === 'darwin';
+
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? ([{ role: 'appMenu' }] as MenuItemConstructorOptions[])
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'New Chat',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendMenuCommand('new-chat'),
+        },
+        {
+          label: 'Add Contact…',
+          accelerator: 'CmdOrCtrl+Shift+A',
+          click: () => sendMenuCommand('add-contact'),
+        },
+        {
+          label: 'Share My Contact File…',
+          click: () => sendMenuCommand('share-contact'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Settings…',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => sendMenuCommand('open-settings'),
+        },
+        {
+          label: 'Lock SecuChat',
+          accelerator: 'CmdOrCtrl+L',
+          click: () => sendMenuCommand('lock-app'),
+        },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+        { type: 'separator' },
+        {
+          label: 'Find…',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => sendMenuCommand('focus-search'),
+        },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: 'Chats',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => sendMenuCommand('open-chats'),
+        },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        { role: 'toggleDevTools' },
+      ],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'About SecuChat',
+          click: () => {
+            void dialog.showMessageBox({
+              type: 'info',
+              title: 'About SecuChat',
+              message: 'SecuChat',
+              detail: `End-to-end encrypted messenger over I2P.\nVersion ${app.getVersion()}`,
+            });
+          },
+        },
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * Rechtsklick-Kontextmenü (H6/FR-010).
+ *
+ * In Textfeldern stehen die Bearbeitungsbefehle, sonst nur „Copy“ — in einem
+ * Eingabefeld muss die Zwischenablage bedienbar sein.
+ */
+function attachContextMenu(win: BrowserWindow): void {
+  win.webContents.on('context-menu', (_event, params) => {
+    const menu = new Menu();
+
+    if (params.isEditable) {
+      menu.append(new MenuItem({ role: 'cut' }));
+      menu.append(new MenuItem({ role: 'copy' }));
+      menu.append(new MenuItem({ role: 'paste' }));
+      menu.append(new MenuItem({ role: 'selectAll' }));
+    } else if (params.selectionText) {
+      menu.append(new MenuItem({ role: 'copy' }));
+      menu.append(new MenuItem({ role: 'selectAll' }));
+    } else {
+      return;
+    }
+
+    menu.popup();
+  });
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -106,6 +257,8 @@ function createWindow(): void {
     mainWindow?.show();
     broadcastI2pStatus();
   });
+
+  attachContextMenu(mainWindow);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -208,6 +361,9 @@ app.whenReady().then(async () => {
 
   // Register storage IPC handlers
   registerStorageIpcHandlers();
+
+  // App-Menüleiste (H6/FR-010) — Befehlsnamen gehen per `menu:command` an den Renderer
+  buildApplicationMenu();
 
   // Register custom protocol handler
   const protocolRegistered = protocol.registerFileProtocol('app', (request, callback) => {

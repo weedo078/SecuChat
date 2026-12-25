@@ -150,6 +150,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
 
+  /**
+   * App-Menüleiste (H6/FR-010): der Main-Prozess sendet Befehlsnamen
+   * ('new-chat', 'add-contact', 'share-contact', 'open-settings',
+   * 'open-chats', 'focus-search', 'lock-app'). Die Logik bleibt im Renderer.
+   *
+   * Richtung: main -> renderer (nicht aufrufbar aus dem Renderer).
+   */
+  onMenuCommand: (callback: (command: string) => void): (() => void) => {
+    const wrapped = (_event: IpcRendererEvent, command: string): void => callback(command);
+    ipcRenderer.on('menu:command', wrapped);
+    return () => {
+      ipcRenderer.removeListener('menu:command', wrapped);
+    };
+  },
+
   // Auto-updater methods
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
