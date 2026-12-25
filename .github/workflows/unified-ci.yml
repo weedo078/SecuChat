@@ -198,12 +198,46 @@ jobs:
           fi
           router_group="$(id -gn i2pd)"
           sudo install -d -o i2pd -g "$router_group" -m 750 /var/lib/i2pd
-          for name in a b; do
-            if [ "$name" = "a" ]; then
-              sam_port=7656; udp_port=7655; tcp_port=23101; ssu_port=23102
+
+          # ── AppArmor: file_lock (k) fuer die PID-Datei im Datadir ────────────
+          # Das Ubuntu-Paket-Profil /etc/apparmor.d/usr.bin.i2pd erlaubt
+          # "/var/lib/i2pd/** rw" — Anlegen und Schreiben der PID-Datei, aber
+          # KEIN file_lock (k). i2pd 2.59 legt die PID-Datei IMMER ins Datadir
+          # (daemon/UnixDaemon.cpp: pidfile == "" → DataDirPath("i2pd.pid")) und
+          # bricht den Start ab, wenn lockf() scheitert — genau der beobachtete
+          # Abbruch "Could not lock pid file ...: Permission denied"
+          # (apparmor="DENIED" operation="file_lock" requested_mask="k").
+          # Das Profil hat dafuer den vorgesehenen Hook
+          # "#include if exists <local/usr.bin.i2pd>" — dort ergaenzen wir "k"
+          # und laden das Profil neu. AppArmor bleibt dabei aktiv.
+          #
+          # Zusaetzlich: abstractions/base enthaelt keine network-Regeln (apparmor
+          # 2.13 wie 3.0) — ohne sie wuerde der Router beim Bind von NTCP2/SSU2/SAM
+          # als Naechstes verweigert. Der Override gilt nur fuer diesen Runner.
+          if command -v apparmor_parser >/dev/null 2>&1; then
+            sudo mkdir -p /etc/apparmor.d/local
+            {
+              echo '# CI-Override (Runner-only, .github/workflows/unified-ci.yml)'
+              echo '/var/lib/i2pd/** rwk,'
+              echo 'network inet stream,'
+              echo 'network inet dgram,'
+              echo 'network inet6 stream,'
+              echo 'network inet6 dgram,'
+            } > "$RUNNER_TEMP/i2pd-aa-local"
+            sudo install -m 644 "$RUNNER_TEMP/i2pd-aa-local" /etc/apparmor.d/local/usr.bin.i2pd
+            if sudo apparmor_parser -r /etc/apparmor.d/usr.bin.i2pd; then
+              echo "AppArmor-Profil mit lokalem Override neu geladen (file_lock + network erlaubt)"
             else
-              sam_port=7657; udp_port=7658; tcp_port=23111; ssu_port=23112
+              echo "::warning::apparmor_parser -r fehlgeschlagen — Profil wird ersatzweise entladen"
+              sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
             fi
+          else
+            echo "::warning::apparmor_parser nicht gefunden — AppArmor-Profil bleibt unveraendert"
+          fi
+
+          # Startet einen Router. Rueckgabe 0 = laeuft, 1 = innerhalb der 3-s-Kontrolle gestorben.
+          boot_router() {
+            name="$1"; sam_port="$2"; udp_port="$3"; tcp_port="$4"; ssu_port="$5"
             datadir="/var/lib/i2pd/ct-$name"
             sudo rm -rf "$datadir"
             sudo install -d -o i2pd -g "$router_group" -m 750 "$datadir"
@@ -223,11 +257,35 @@ jobs:
             pid=$!
             sleep 3
             if ! kill -0 "$pid" 2>/dev/null; then
-              echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte?)"
+              return 1
+            fi
+            echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
+            return 0
+          }
+
+          for name in a b; do
+            if [ "$name" = "a" ]; then
+              sam_port=7656; udp_port=7655; tcp_port=23101; ssu_port=23102
+            else
+              sam_port=7657; udp_port=7658; tcp_port=23111; ssu_port=23112
+            fi
+            if boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
+              continue
+            fi
+            # Einmaliger Fallback: unbekannte AppArmor-Denials abfangen, ohne den
+            # Job zu blockieren — Profil entladen und denselben Router neu starten.
+            echo "::warning::i2pd-$name beim ersten Start gestorben — AppArmor-Verdacht:"
+            cat "$HOME/i2pd-$name.log" || true
+            sudo dmesg 2>/dev/null | grep -i apparmor | tail -20 || true
+            if command -v apparmor_parser >/dev/null 2>&1; then
+              echo "::warning::Fallback: AppArmor-Profil entladen und Start wiederholen"
+              sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
+            fi
+            if ! boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
+              echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte? AppArmor?)"
               cat "$HOME/i2pd-$name.log" || true
               exit 1
             fi
-            echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
           done
 
       - name: Interop — RESULT=OK gegen zwei echte i2pd-Router
@@ -249,11 +307,23 @@ jobs:
           tail -n 80 "$HOME/i2pd-b.log" 2>/dev/null || true
           echo "=== Datadirs ==="
           sudo ls -ld /var/lib/i2pd /var/lib/i2pd/ct-a /var/lib/i2pd/ct-b 2>/dev/null || true
+          sudo ls -la /var/lib/i2pd/ct-a /var/lib/i2pd/ct-b 2>/dev/null || true
           echo "=== Router-Prozesse ==="
           ps -eo user,pid,args | grep -E '[i]2pd --datadir' || true
+          echo "=== SAM-Ports (7656/7657) ==="
+          (ss -ltnp 2>/dev/null || true) | grep -E ':(7656|7657)' || true
           echo "=== AppArmor ==="
           sudo cat /etc/apparmor.d/usr.bin.i2pd 2>/dev/null | head -30 || true
-          sudo dmesg 2>/dev/null | grep -i apparmor | tail -10 || true
+          echo "--- lokaler Override /etc/apparmor.d/local/usr.bin.i2pd ---"
+          sudo cat /etc/apparmor.d/local/usr.bin.i2pd 2>/dev/null || echo "(kein lokaler Override vorhanden)"
+          echo "--- im Kernel geladene Profile ---"
+          sudo cat /sys/kernel/security/apparmor/profiles 2>/dev/null | grep -i i2pd || echo "(kein i2pd-Profil geladen)"
+          echo "--- aa-status ---"
+          sudo aa-status 2>/dev/null | head -20 || echo "(aa-status nicht verfuegbar)"
+          echo "--- network-Regeln in abstractions/base ---"
+          sudo grep -n '^[[:space:]]*network' /etc/apparmor.d/abstractions/base 2>/dev/null || echo "(keine network-Regeln in abstractions/base)"
+          echo "--- AppArmor-Denials (dmesg) ---"
+          sudo dmesg 2>/dev/null | grep -i apparmor | tail -30 || true
           echo "=== i2pd --version ==="
           i2pd --version 2>&1 | head -5 || true
 
