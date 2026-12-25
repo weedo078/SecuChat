@@ -1,16 +1,18 @@
 # Dependabot configuration for SecuChat
-# Automatically checks for dependency updates
+# Policy: wöchentliche GRUPPIERTE Updates statt Einzel-PR-Flut.
+# minor+patch = ein PR pro Ökosystem; Majors = eigener gruppierter PR (bewusst sichtbar).
+# Max. 5 offene PRs pro Ökosystem. Stand: 2026-12-25 (Repo-Cleanup, PR chore/repo-cleanup-2026-12)
 
 version: 2
 updates:
-  # Enable version updates for npm (app directory)
+  # npm: app (Capacitor/React)
   - package-ecosystem: "npm"
     directory: "/app"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "09:00"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
     reviewers:
       - "weedo078"
     labels:
@@ -19,8 +21,16 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+      majors:
+        update-types:
+          - "major"
 
-  # Enable version updates for npm (electron directory)
+  # npm: electron (Desktop)
   - package-ecosystem: "npm"
     directory: "/electron"
     schedule:
@@ -36,8 +46,16 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+      majors:
+        update-types:
+          - "major"
 
-  # Enable version updates for npm (sam-proxy directory)
+  # npm: sam-proxy (Web/PWA-Fallback, monatlich)
   - package-ecosystem: "npm"
     directory: "/sam-proxy"
     schedule:
@@ -51,8 +69,13 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
-  # Enable version updates for GitHub Actions
+  # GitHub Actions: alles in einem PR
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -68,3 +91,9 @@ updates:
     commit-message:
       prefix: "chore"
       include: "scope"
+    groups:
+      actions-all:
+        update-types:
+          - "minor"
+          - "patch"
+          - "major"
