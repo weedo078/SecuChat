@@ -417,6 +417,13 @@ jobs:
         working-directory: ./electron
         run: npm ci
 
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
       - name: Build Electron (Windows)
         working-directory: ./electron
         env:
@@ -691,6 +698,13 @@ jobs:
         working-directory: ./app
         run: npm ci && npm run build
 
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
       - name: Build Electron
         working-directory: ./electron
         run: npm ci && npm run build && npx electron-builder --linux --x64 --publish never
@@ -725,6 +739,13 @@ jobs:
       - name: Build
         working-directory: ./app
         run: npm ci && npm run build
+
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
 
       - name: Build Electron
         working-directory: ./electron
@@ -763,6 +784,13 @@ jobs:
       - name: Build
         working-directory: ./app
         run: npm ci && npm run build
+
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
 
       - name: Build Electron
         working-directory: ./electron
