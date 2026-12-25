@@ -9,9 +9,10 @@ build/
 release/
 
 # Electron resources (binaries not in git)
-electron/resources/i2pd/linux/i2pd
-electron/resources/i2pd/win/i2pd.exe
-electron/release/
+# i2pd-Router wird per scripts/fetch-i2pd.mjs beim Build geholt (Spec 007)
+electron/resources/i2pd/
+electron/resources/.i2pd-version
+electron/release*/
 
 # Environment & secrets
 .env

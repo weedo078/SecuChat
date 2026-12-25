@@ -141,6 +141,17 @@ jobs:
         working-directory: ./app
         run: npm run build
 
+      # Die Electron-Unit-Tests (u.a. der Router-Sidecar aus Spec 007)
+      # liefen bisher nirgends — sie jetzt hier mitzufahren schuetzt die
+      # Protokoll- und Router-Schicht vor Regressionen.
+      - name: Install Electron deps
+        working-directory: ./electron
+        run: npm ci --no-audit --no-fund
+
+      - name: Electron unit tests
+        working-directory: ./electron
+        run: npx vitest run
+
   # ═══════════════════════════════════════════════════════════════
   # INTEROP PROOF (Spec 003) — FR-001 / SC-001 / SC-002
   #
@@ -383,7 +394,33 @@ jobs:
         working-directory: ./electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Spec 007 / FR-011: Signatur-Anschlussstelle. Ohne die Secrets
+          # bleibt electron-builder bei unsignierten Builds (leere Werte
+          # werden als 'nicht gesetzt' behandelt) — der Installer laeuft
+          # dann weiterhin ohne UAC, meldet aber 'Unbekannter Herausgeber'.
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist:win
+
+      # Spec 007 / SC-001: Der Windows-Build MUSS den I2P-Router mit
+      # ausliefern. Ohne diesen Schritt faellt genau der Fehler durch, den
+      # die Spec beschreibt: 'der Windows-Build installiert I2P nicht'.
+      - name: Verify bundled I2P router
+        shell: pwsh
+        run: |
+          $paths = @(
+            'electron/release/win-unpacked/resources/i2pd/i2pd.exe',
+            'electron/release/win-unpacked/resources/i2pd/i2pd.conf',
+            'electron/release/win-unpacked/resources/i2pd/certificates',
+            'electron/release/win-unpacked/resources/scripts/setup-i2p.ps1'
+          )
+          foreach ($p in $paths) {
+            if (-not (Test-Path $p)) {
+              Write-Output ('::error::Fehlt im Windows-Paket: ' + $p)
+              exit 1
+            }
+          }
+          Write-Output '::notice::i2pd-Router + Setup-Skripte im Windows-Paket vorhanden.'
 
       - name: Rename artifact with PR number
         shell: pwsh
@@ -751,7 +788,27 @@ jobs:
         working-directory: ./electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Spec 007 / FR-011: Signatur-Anschlussstelle (siehe PR-Job).
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm ci && npm run build && npx electron-builder --win --publish never
+
+      - name: Verify bundled I2P router
+        shell: pwsh
+        run: |
+          $paths = @(
+            'electron/release/win-unpacked/resources/i2pd/i2pd.exe',
+            'electron/release/win-unpacked/resources/i2pd/i2pd.conf',
+            'electron/release/win-unpacked/resources/i2pd/certificates',
+            'electron/release/win-unpacked/resources/scripts/setup-i2p.ps1'
+          )
+          foreach ($p in $paths) {
+            if (-not (Test-Path $p)) {
+              Write-Output ('::error::Fehlt im Windows-Paket: ' + $p)
+              exit 1
+            }
+          }
+          Write-Output '::notice::i2pd-Router + Setup-Skripte im Windows-Paket vorhanden.'
 
       - uses: actions/upload-artifact@v7
         with:

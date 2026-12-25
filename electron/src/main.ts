@@ -13,6 +13,15 @@ import {
   type I2PEventName,
 } from './i2p/ipc-validators';
 import { registerStorageIpcHandlers, unregisterStorageIpcHandlers } from './storage';
+import {
+  resolveRouterPaths,
+  startRouter,
+  stopRouter,
+  SAM_PORT,
+  type RouterOutcome,
+  type RouterStatus,
+} from './i2p/router-sidecar';
+
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
@@ -21,6 +30,15 @@ const i2pStatus = {
   isRunning: false,
   isReady: false,
   error: null as string | null,
+  /**
+   * Zustand des Router-Sidecars (Spec 007): 'unknown' | 'starting' |
+   * 'ready' | 'external' | 'failed'.
+   */
+  router: {
+    status: 'unknown' as RouterStatus,
+    message: '' as string,
+    binaryPath: null as string | null,
+  },
 };
 
 /**
@@ -128,7 +146,11 @@ const I2P_HOST = '127.0.0.1';
 /** Historic renderer-side default (I2CP). The SAM backend maps 7654 → 7656. */
 const I2CP_PORT = 7654;
 const I2CP_NICKNAME = 'SecuChat';
-const SAM_PORT = 7656;
+/**
+ * SAM-Port des lokalen Routers. Quelle der Wahrheit ist der Sidecar
+ * (electron/src/i2p/router-sidecar.ts) — der Sidecar startet den Router
+ * auf demselben Port, auf dem der Transport spricht.
+ */
 
 /**
  * I2P backend selection (Spec 001 / T023).
@@ -158,6 +180,52 @@ function getI2pBackend(): SamSharedPlugin | I2PPlugin {
  * DEST/SESSION → Accept-Loop). Legacy I2CP backend: probe + I2CP session on
  * 7654 (unchanged semantics).
  */
+/**
+ * Startet den mitgelieferten I2P-Router (Spec 007).
+ *
+ * Der Sidecar startet den Router nur, wenn auf dem SAM-Port noch nichts
+ * antwortet — ein bereits laufender Router (z.B. i2pd aus dem Systempaket)
+ * bleibt unangetastet (FR-004). Auf Nicht-Windows-Systemen gibt es keinen
+ * gebündelten Router; dort meldet initializeI2P() den fehlenden Router.
+ */
+async function startBundledRouter(): Promise<void> {
+  const paths = resolveRouterPaths({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    userData: app.getPath('userData'),
+  });
+
+  if (!paths) {
+    console.log('[Main] Kein gebuendelter Router fuer diese Plattform — Systemrouter erwartet.');
+    return;
+  }
+
+  i2pStatus.router.status = 'starting';
+  i2pStatus.router.message = 'I2P-Router wird gestartet …';
+  broadcastI2pStatus();
+
+  const outcome: RouterOutcome = await startRouter(paths, { samPort: SAM_PORT });
+  i2pStatus.router.status = outcome.status;
+  i2pStatus.router.message = outcome.message;
+  i2pStatus.router.binaryPath = outcome.binaryPath ?? null;
+  console.log('[Main] Router-Sidecar:', outcome.status, '-', outcome.message, outcome.error ?? '');
+  broadcastI2pStatus();
+}
+
+/**
+ * Pfad zum mitgelieferten Setup-Skript (FR-009). Der Fehlerdialog darf
+ * nur Pfade nennen, die es im installierten Paket tatsaechlich gibt —
+ * vorher zeigte er auf ein Skript, das nicht mitgeliefert wurde.
+ */
+function setupScriptPath(): string {
+  const name = process.platform === 'win32' ? 'setup-i2p.ps1' : 'setup-i2p.sh';
+  return app.isPackaged
+    ? join(process.resourcesPath, 'scripts', name)
+    : join(app.getAppPath(), 'scripts', name);
+}
+
 async function initializeI2P(): Promise<boolean> {
   const backendLabel = I2P_BACKEND === 'sam' ? `SAM (${SAM_PORT})` : `I2CP (${I2CP_PORT})`;
   console.log(`[Main] Probing I2P router availability (${backendLabel})...`);
@@ -168,7 +236,13 @@ async function initializeI2P(): Promise<boolean> {
     console.warn(`[Main] I2P router not available on ${I2P_HOST}:${I2P_BACKEND === 'sam' ? SAM_PORT : I2CP_PORT}`);
     i2pStatus.isRunning = false;
     i2pStatus.isReady = false;
-    i2pStatus.error = 'I2P-Router nicht erreichbar. Installiere Java I2P via setup-i2p.sh/ps1';
+    i2pStatus.error =
+      'I2P-Router nicht erreichbar auf ' +
+      I2P_HOST +
+      ':' +
+      (I2P_BACKEND === 'sam' ? SAM_PORT : I2CP_PORT) +
+      '. Mitgelieferter Router: ' +
+      (i2pStatus.router.binaryPath ?? 'nicht vorhanden');
     broadcastI2pStatus();
     return false;
   }
@@ -218,21 +292,29 @@ app.whenReady().then(async () => {
   });
   console.log('[Main] Registered app:// protocol:', protocolRegistered, 'serving from:', APP_DIST);
 
-  // Attach to the locally-installed I2P router (no bundled daemon to spawn).
+  // Router-Sidecar (Spec 007): startet den mitgelieferten i2pd, falls auf
+  // dem SAM-Port noch kein Router antwortet.
+  await startBundledRouter();
+
+  // Attach to the I2P router (SAM on 127.0.0.1:7656).
   const i2pSuccess = await initializeI2P();
 
   if (!i2pSuccess) {
-    const isWindows = process.platform === 'win32';
-    const setupScript = isWindows ? 'electron\\scripts\\setup-i2p.ps1' : 'electron/scripts/setup-i2p.sh';
     const activePort = I2P_BACKEND === 'sam' ? SAM_PORT : I2CP_PORT;
+    const setupScript = setupScriptPath();
+    const routerLine = i2pStatus.router.binaryPath
+      ? 'Bundled router: ' + i2pStatus.router.binaryPath + '\n'
+      : 'No bundled router on this platform — install one yourself.\n';
     const detailMsg =
       'SecuChat will start, but I2P connectivity will not work until a router is reachable.\n\n' +
       `SecuChat connects to an I2P router port on ${I2P_HOST}:${activePort} ` +
-      `(backend: ${I2P_BACKEND === 'sam' ? 'SAM v3.1' : 'I2CP'}). It does not bundle or start a router itself.\n\n` +
+      `(backend: ${I2P_BACKEND === 'sam' ? 'SAM v3.1' : 'I2CP'}).\n\n` +
+      routerLine +
       'Try:\n' +
-      `1. Install a router with ${setupScript}\n` +
-      '2. Make sure the router is running and fully started\n' +
-      `3. Confirm SAM is enabled and listening on ${I2P_HOST}:${activePort}\n\n` +
+      `1. Check the router log: ${join(app.getPath('userData'), 'i2pd', 'i2pd.log')}\n` +
+      `2. Or install a router manually: ${setupScript}\n` +
+      '3. Make sure the router is running and fully started\n' +
+      `4. Confirm SAM is enabled and listening on ${I2P_HOST}:${activePort}\n\n` +
       `Details: ${i2pStatus.error ?? 'unknown error'}`;
 
     const result = await dialog.showMessageBox({
@@ -281,6 +363,9 @@ async function shutdownI2P(): Promise<void> {
   } catch (error) {
     console.error('[Main] I2P disconnect failed:', error);
   }
+  // Router-Sidecar: beendet wird nur der von uns gestartete Router — ein
+  // extern gestarteter Router laeuft weiter (FR-005).
+  stopRouter();
 }
 
 app.on('window-all-closed', async () => {

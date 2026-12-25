@@ -151,11 +151,54 @@ Platform-specific builds:
 
 The Electron build bundles:
 - The compiled web app from `app/dist/` (as extraResource)
-- i2pd binary from `electron/resources/i2pd/` (as extraResource)
-- The SAM proxy (compiled into the main process)
+- The shared SAM client from `packages/shared-i2p/dist/` (as extraResource)
+- **Windows only:** the i2pd router from `electron/resources/i2pd/` (as extraResource `i2pd`) — fetched at build time by `electron/scripts/fetch-i2pd.mjs` (pinned version, SHA-512 verified against the upstream `SHA512SUMS`)
+- The setup scripts `setup-i2p.ps1` / `setup-i2p.sh` (as extraResource `scripts/`) — the error dialog points at these paths, so they must really be in the package
 - SQLite via better-sqlite3 for local storage
 
 Build output goes to `electron/release/`.
+
+### Windows installer behaviour (Spec 007)
+
+| Property | Value | Why |
+|---|---|---|
+| Installation type | user installation (`perMachine: false`) → `%LOCALAPPDATA%\Programs\SecuChat` | no admin rights needed |
+| UAC | never requested (`requestedExecutionLevel: asInvoker`, `allowElevation: false`) | no elevation prompt, no SmartScreen "admin" suspicion |
+| Defender | the installer touches **no** Defender setting — no exclusion paths, no `Add-MpPreference` | an installer that disables AV protection is a classic malware pattern and was what triggered the Defender alerts |
+| Bundled router | `resources/i2pd/i2pd.exe` + `i2pd.conf` + `certificates/`, started by SecuChat as a child process on SAM 127.0.0.1:7656 | the app works right after the install |
+
+> **SmartScreen:** without a code signing certificate Windows shows
+> *"Windows protected your PC"* / *"Unknown publisher"*. The signing hook is
+> prepared (see below) — as soon as the secrets exist, the same build produces
+> a signed installer.
+
+### Windows code signing
+
+The Windows jobs pass the optional secrets to electron-builder:
+
+```yaml
+env:
+  CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+  CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+```
+
+`WIN_CSC_LINK` is the base64 encoded `.pfx` (or the path to it),
+`WIN_CSC_KEY_PASSWORD` its password. While both are empty, electron-builder
+builds unsigned — the installer still runs without UAC. Fill in the secrets
+and the very same workflow produces a signed installer.
+
+### Fetching the router binary
+
+```bash
+cd electron
+node scripts/fetch-i2pd.mjs            # fetch if missing/outdated
+node scripts/fetch-i2pd.mjs --force    # re-download
+node scripts/fetch-i2pd.mjs --check    # verify an existing layout only
+```
+
+The script is wired into `npm run build` (via `prebuild`), so a normal
+build fetches the router automatically. It is skipped on Linux/macOS —
+there the router comes from the system package manager.
 
 ## Deploying as a Static Site
 

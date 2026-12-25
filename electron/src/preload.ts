@@ -106,7 +106,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   version: process.env.npm_package_version ?? '0.0.1',
   isElectron: true,
-  i2pdBundled: false,
+  // Spec 007: Ab Windows liegt der i2pd-Router als ExtraResource im Paket
+  // und wird von der App gestartet. Auf Linux/macOS kommt der Router aus
+  // dem Systempaket.
+  i2pdBundled: process.platform === 'win32',
+
   // Set by the main process after `I2PPlugin.isI2pAvailable()` probe runs
   // (Task 9 wires a `i2p:setAvailable` IPC handler that overwrites this
   // value at runtime via `contextBridge.exposeInMainWorld` re-exposure).

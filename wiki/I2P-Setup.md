@@ -21,7 +21,12 @@ Alle drei Wege nutzen denselben geteilten SAM-v3.1-Client (`packages/shared-i2p`
 
 ### Browser PWA — You need both i2pd and sam-proxy running manually
 ### Android — Install a router app (i2pd-android ≥ 3.0 or I2P-Android ≥ 2.14) and enable SAM
-### Desktop — i2pd and SAM proxy are bundled, started automatically
+### Desktop — the i2pd router is bundled and started automatically (Windows)
+
+On Windows SecuChat ships the i2pd router inside the installer and starts
+it as a child process on SAM `127.0.0.1:7656`. Nothing to install, nothing
+to configure. On Linux/macOS the router comes from the system package
+manager (`sudo apt install i2pd`).
 
 ---
 
@@ -172,22 +177,27 @@ The background service (`backgroundService`) keeps the I2P connection alive when
 
 ## Desktop (Electron) Setup
 
-The Electron app bundles both i2pd and the SAM proxy — setup is largely automatic.
+On Windows the installer ships the i2pd router and SecuChat starts it automatically — setup is largely automatic.
 
 ### Step 1 — Install SecuChat Desktop
 
 Download the installer for your platform (see [Build & Deploy](Build-and-Deploy)) and install it.
 
+The Windows installer runs as a **user installation** (no admin rights, no UAC prompt) and does not change any Defender setting.
+
 ### Step 2 — First launch
 
 On first launch, the Electron main process automatically:
-1. Starts i2pd from the bundled binary
-2. Starts the internal SAM proxy on port 7657
-3. Connects the app
+1. Checks whether a router already answers on SAM 127.0.0.1:7656 — if so, your own router is used and nothing is started
+2. Otherwise starts the bundled i2pd router (log: `%APPDATA%\SecuChat\i2pd\i2pd.log`)
+3. Connects the app over SAM v3.1
 
 Just wait for the green status indicator. The initial I2P integration takes 5–10 minutes on first run.
 
-> If you prefer to use your own i2pd installation instead of the bundled one, you can configure it in **Settings → I2P**.
+> **Prefer Java I2P?** Use `resources/scripts/setup-i2p.ps1` from the installation
+> folder. Note that Java I2P has the SAM bridge **disabled by default** —
+> enable it in the router console (`http://127.0.0.1:7070/configclients` →
+> *Run all clients*), otherwise SecuChat cannot connect.
 
 ---
 
