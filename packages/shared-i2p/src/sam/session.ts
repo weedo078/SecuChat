@@ -24,6 +24,12 @@ import {
 } from './types.js';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * i2pd legt eine Session erst an, wenn der Router bereit ist (LeaseSet +
+ * erster Outbound-Tunnel) — auf einem frischen Router dauert das deutlich
+ * laenger als die 30 s der ControlChannel.
+ */
+const SESSION_CREATE_TIMEOUT_MS = 70_000;
 
 export interface ControlChannelOptions {
   requestTimeoutMs?: number;
@@ -204,7 +210,10 @@ export async function sessionCreate(control: ControlChannel, opts: SessionCreate
   // Default option set per data-model.md; caller-provided options are appended.
   const options = { 'i2cp.leaseSetEncType': '6,4', ...opts.options };
   for (const [k, v] of Object.entries(options)) parts.push(`${k}=${v}`);
-  const reply = await control.request(parts.join(' '));
+  // Eigenes Timeout: der Default (30 s) bricht auf einem frischen Router
+  // ab, bevor i2pd die Session angelegt hat — der Retry laeuft dann in
+  // DUPLICATED_ID (die Session existiert ja schon).
+  const reply = await control.request(parts.join(' '), SESSION_CREATE_TIMEOUT_MS);
   expectOk(reply, 'SESSION CREATE');
   // i2pd 2.59: "SESSION STATUS RESULT=OK DESTINATION=%s" (libi2pd_client/SAM.h).
   // Manche mobilen SAM-Implementierungen antworten stattdessen mit "DEST".

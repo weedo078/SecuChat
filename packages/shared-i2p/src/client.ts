@@ -27,7 +27,7 @@ import { encodeEnvelope, NdjsonFramer } from './framing/ndjson.js';
 import { makeEnvelope, type Envelope } from './framing/envelope.js';
 import { Backoff, createSleep, realtimeTimers, type BackoffOptions, type SleepFn, type TimerHandle, type Timers } from './resilience/backoff.js';
 import { Outbox, type OutboxItem, type OutboxOptions } from './resilience/outbox.js';
-import { RouterOfflineError } from './sam/types.js';
+import { RouterOfflineError, SamError, type SessionStatus } from './sam/types.js';
 
 export const DEFAULT_SESSION_ID = 'securechat';
 export const OFFLINE_POLL_MS = 5000;
@@ -263,7 +263,19 @@ export class SamClient {
     }
     const createOpts: CreateSessionOptions = { id: this.sessionId, destPrivB64: priv };
     if (pub) createOpts.destPubB64 = pub;
-    const status = await this.transport.createSession(createOpts);
+    let status: SessionStatus;
+    try {
+      status = await this.transport.createSession(createOpts);
+    } catch (err) {
+      // i2pd meldet DUPLICATED_ID, wenn die Session-ID schon existiert: das
+      // passiert, wenn der erste SESSION CREATE nur die Antwort verpasst hat.
+      // Die Session ist dann bereits aktiv und wird weiterverwendet.
+      if (err instanceof SamError && err.result === 'DUPLICATED_ID') {
+        status = { id: this.sessionId, destB64: pub, kv: {} };
+      } else {
+        throw err;
+      }
+    }
     // i2pd beantwortet SESSION CREATE mit den PRIVATEN Keys ("SESSION STATUS
     // ... DESTINATION=<priv>", SAM.cpp:516). Die oeffentliche Destination stammt
     // aus DEST GENERATE (pub) — der Reply darf sie nicht ueberschreiben, sonst
