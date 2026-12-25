@@ -184,9 +184,17 @@ jobs:
           #    i2cp (7654) binden Ports → aus, sonst kollidieren beide Instanzen.
           #  · sam.portudp (7655) bekommt je Instanz einen eigenen Port.
           #  · --notransit: kein Transit-Tunnel, kein Floodfill (Spec 003: Infra-Router
-          #    sind Out of Scope). --ntcp/--ssu aus: kein Netzzugang des Runners.
+          #    sind Out of Scope).
           #  · Achtung: es gibt KEIN --tunnels.enabled — i2pd bricht bei unbekannten
-          #    Flags sofort ab.
+          #    Flags sofort ab. Bool-Switches (ntcp, ssu) nehmen kein Argument;
+          #    sie werden mit --no-<name> abgeschaltet — sofern vorhanden.
+          extra_flags=""
+          if i2pd --help 2>&1 | grep -q -- '--no-ntcp'; then
+            extra_flags="--no-ntcp --no-ssu"
+            echo "Transports abgeschaltet (--no-ntcp --no-ssu): kein Netzzugang des Runners"
+          else
+            echo "HINWEIS: --no-ntcp wird von dieser i2pd-Version nicht angeboten — Router bleibt netzfähig (kein Transit)"
+          fi
           for name in a b; do
             if [ "$name" = "a" ]; then sam_port=7656; udp_port=7655; else sam_port=7657; udp_port=7658; fi
             mkdir -p "/tmp/i2pd-$name"
@@ -194,7 +202,7 @@ jobs:
                  --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" \
                  --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false \
                  --i2cp.enabled=false --bob.enabled=false \
-                 --ntcp=false --ssu=false --notransit --loglevel=info \
+                 --notransit --loglevel=info $extra_flags \
                  > "/tmp/i2pd-$name.log" 2>&1 &
             pid=$!
             sleep 3
