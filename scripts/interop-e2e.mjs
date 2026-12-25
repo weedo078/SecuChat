@@ -57,6 +57,7 @@ const { values } = parseArgs({
     'sam-b': { type: 'string', default: '127.0.0.1:7657' },
     timeout: { type: 'string', default: '10' },
     'ready-timeout': { type: 'string', default: '0' },
+    // Health-Wait auf den Router (FR-001: <= 90 s). 0 = Modus-Default.
     help: { type: 'boolean', default: false }
   }
 });
@@ -143,6 +144,35 @@ async function rawHelloProbe(socketFactory, label) {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Health-Wait auf den Router: fragt SAM, bis der Router mit
+ * `HELLO REPLY RESULT=OK` antwortet (FR-001: Health-Wait <= 90 s).
+ * Ein TCP-Port-Test waere kein Beweis — genau so kann der Mock-Modus den
+ * echten i2pd nicht von einem anderen Dienst unterscheiden.
+ */
+async function waitForSamReady(socketFactory, label, timeoutMs) {
+  const start = Date.now();
+  let lastError = null;
+  for (;;) {
+    try {
+      const line = await rawHelloProbe(socketFactory, label);
+      if (/RESULT=OK/.test(line)) return line;
+      lastError = new Error(`Router antwortete ohne RESULT=OK: ${line}`);
+    } catch (err) {
+      lastError = err;
+    }
+    if (Date.now() - start > timeoutMs) {
+      const waited = Math.round((Date.now() - start) / 1000);
+      throw new Error(
+        `SAM-Handshake bei ${label} nach ${waited} s nicht moeglich: ${lastError?.message ?? 'unbekannter Fehler'}`
+      );
+    }
+    await sleep(2000);
+  }
+}
+
 function makeClient(tag, socketFactory, sessionId, events) {
   const transport = createLineTransport({ socketFactory });
   return new SamClient({
@@ -181,9 +211,9 @@ function waitForStatus(client, status, timeoutMs) {
  * (HELLO REPLY + SESSION STATUS) — wörtlich aus dem Router-Protokoll.
  */
 async function sessionCheck(label, factoryA, factoryB, sessionA, sessionB) {
-  const helloA = await rawHelloProbe(factoryA(), `${label}/A`);
+  const helloA = await waitForSamReady(factoryA(), `${label}/A`, READY_TIMEOUT_MS);
   check(`${label}: A HELLO REPLY`, /RESULT=OK/.test(helloA), helloA);
-  const helloB = await rawHelloProbe(factoryB(), `${label}/B`);
+  const helloB = await waitForSamReady(factoryB(), `${label}/B`, READY_TIMEOUT_MS);
   check(`${label}: B HELLO REPLY`, /RESULT=OK/.test(helloB), helloB);
 
   const eventsA = [];
