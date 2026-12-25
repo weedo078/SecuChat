@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+#
+# CI-Hilfe (Spec 003): zwei i2pd-Router mit getrenntem Datadir starten und
+# warten, bis die SAM-Ports tatsaechlich lauschen.
+#
+# Hintergrund — der Job war ohne diese Logik flaky:
+#
+#   1. Die SAM-Bridge startet in i2pd 2.59.0 HINTER dem NetDB-Reseed:
+#      daemon/Daemon.cpp:309 startet die NetDB, :366 den Client-Kontext, und
+#      ERST dort laeuft die SAM-Bridge (libi2pd_client/ClientContext.cpp:62-80,
+#      "Clients: Starting SAM bridge at ...").
+#      NetDb::Start() loest den Reseed sofort aus, wenn die NetDB leer ist
+#      (libi2pd/NetDb.cpp:66-72: m_RouterInfos.size() < reseed.threshold
+#      ODER m_Floodfills.GetSize() < NETDB_MIN_FLOODFILLS) — bei frischem
+#      Datadir also IMMER, unabhaengig vom Schwellwert.
+#      Reseeder::ReseedFromServers() (libi2pd/Reseed.cpp) versucht danach bis
+#      zu 10 HTTPS-Abrufe der Reseed-Server ("while (reseedRetries < 10)").
+#      Ist reseed.diva.exchange vom Runner nicht erreichbar, haengt jeder
+#      Versuch in einem langen TCP-/TLS-Timeout — die SAM-Bridge startet in
+#      dieser Zeit nicht: "connect ECONNREFUSED 127.0.0.1:7657".
+#      Gegenmittel: "--reseed.urls=" (leer). Dann kehrt ReseedFromServers()
+#      sofort mit "No reseed servers specified" zurueck, ohne Netzwerkzugriff.
+#      Der Router laeuft danach genau wie im fehlgeschlagenen Fall weiter —
+#      nur ohne Verzoegerung und ohne Zufall.
+#
+#   2. Ein offener Port beweist nichts, ein akzeptierter schon: deshalb wird
+#      per /dev/tcp wirklich verbunden statt nur der Socket-Status gelesen.
+#
+#   3. Sollte ein Port trotzdem ausbleiben, werden beide Router einmal neu
+#      gestartet — der Gate-Job soll nicht am ersten Versuch scheitern.
+#
+# Aufruf:
+#   bash scripts/ci/i2pd-ci.sh boot      # Override + beide Router + warten
+#   bash scripts/ci/i2pd-ci.sh restart   # Router stoppen, neu starten, warten
+#   bash scripts/ci/i2pd-ci.sh wait      # nur auf die SAM-Ports warten
+#
+# Zeilenenden: LF. CRLF waere auf dem Linux-Runner ein Syntaxfehler.
+#
+set -euo pipefail
+
+SAM_PORT_A=7656
+SAM_PORT_B=7657
+SAM_WAIT_SECS=60
+RUNNER_TMP="${RUNNER_TEMP:-$HOME}"
+ROUTER_GROUP=""
+
+die() { echo "::error::$*"; exit 1; }
+
+# ── AppArmor ────────────────────────────────────────────────────────────────
+# Das Ubuntu-Paket-Profil /etc/apparmor.d/usr.bin.i2pd erlaubt
+# "/var/lib/i2pd/** rw" — Anlegen und Schreiben der PID-Datei, aber KEIN
+# file_lock (k). i2pd 2.59 legt die PID-Datei immer ins Datadir
+# (daemon/UnixDaemon.cpp: pidfile == "" -> DataDirPath("i2pd.pid")) und bricht
+# den Start ab, wenn lockf() scheitert — genau der beobachtete Abbruch
+# "Could not lock pid file ...: Permission denied"
+# (apparmor="DENIED" operation="file_lock" requested_mask="k").
+# Das Profil hat dafuer den vorgesehenen Hook
+# "#include if exists <local/usr.bin.i2pd>" — dort ergaenzen wir "k" und die
+# Netzwerk-Regeln (abstractions/base enthaelt keine) und laden das Profil neu.
+install_apparmor_override() {
+  if ! command -v apparmor_parser >/dev/null 2>&1; then
+    echo "::warning::apparmor_parser nicht gefunden — AppArmor-Profil bleibt unveraendert"
+    return 0
+  fi
+  sudo mkdir -p /etc/apparmor.d/local
+  {
+    echo '# CI-Override (Runner-only, scripts/ci/i2pd-ci.sh)'
+    echo '/var/lib/i2pd/** rwk,'
+    echo 'network inet stream,'
+    echo 'network inet dgram,'
+    echo 'network inet6 stream,'
+    echo 'network inet6 dgram,'
+  } > "$RUNNER_TMP/i2pd-aa-local"
+  sudo install -m 644 "$RUNNER_TMP/i2pd-aa-local" /etc/apparmor.d/local/usr.bin.i2pd
+  if sudo apparmor_parser -r /etc/apparmor.d/usr.bin.i2pd; then
+    echo "AppArmor-Profil mit lokalem Override neu geladen (file_lock + network erlaubt)"
+  else
+    echo "::warning::apparmor_parser -r fehlgeschlagen — Profil wird ersatzweise entladen"
+    sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
+  fi
+}
+
+# ── Router ──────────────────────────────────────────────────────────────────
+# Startet einen Router. Rueckgabe 0 = laeuft, 1 = innerhalb der 3-s-Kontrolle
+# gestorben.
+boot_router() {
+  name="$1"; sam_port="$2"; udp_port="$3"; tcp_port="$4"; ssu_port="$5"
+  datadir="/var/lib/i2pd/ct-$name"
+  sudo rm -rf "$datadir"
+  sudo install -d -o i2pd -g "$ROUTER_GROUP" -m 750 "$datadir"
+  # Leere Config-Datei: so wird keine Distro-Config (/etc/i2pd/i2pd.conf)
+  # nachgeladen und der Kommandozeilen-Stand bleibt unveraendert.
+  sudo -u i2pd touch "$datadir/i2pd.conf"
+  echo "datadir $datadir ($(sudo stat -c '%U:%G %a' "$datadir"))"
+  # --reseed.urls= : siehe Kopfkommentar. Ohne diese Sperre haengt der
+  # Reseed in langen HTTPS-Timeouts und die SAM-Bridge startet nicht.
+  sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" --certsdir=/usr/share/i2pd/certificates --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false --bob.enabled=false --ntcp2.published=false --ssu2.published=false --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" --notransit --loglevel=info --reseed.urls= > "$HOME/i2pd-$name.log" 2>&1 &
+  pid=$!
+  echo "$pid" > "$RUNNER_TMP/i2pd-$name.pid"
+  sleep 3
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 1
+  fi
+  echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
+  return 0
+}
+
+start_routers() {
+  if ! id i2pd >/dev/null 2>&1; then
+    die "System-User 'i2pd' fehlt — Paket 'i2pd' nicht korrekt installiert"
+  fi
+  if ! command -v i2pd >/dev/null 2>&1; then
+    die "i2pd-Binary fehlt — Paket 'i2pd' nicht korrekt installiert"
+  fi
+  ROUTER_GROUP="$(id -gn i2pd)"
+  for name in a b; do
+    if [ "$name" = "a" ]; then
+      sam_port=$SAM_PORT_A; udp_port=7655; tcp_port=23101; ssu_port=23102
+    else
+      sam_port=$SAM_PORT_B; udp_port=7658; tcp_port=23111; ssu_port=23112
+    fi
+    if boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
+      continue
+    fi
+    # Einmaliger Fallback: unbekannte AppArmor-Denials abfangen, ohne den
+    # Job zu blockieren — Profil entladen und denselben Router neu starten.
+    echo "::warning::i2pd-$name beim ersten Start gestorben — AppArmor-Verdacht:"
+    cat "$HOME/i2pd-$name.log" || true
+    sudo dmesg 2>/dev/null | grep -i apparmor | tail -20 || true
+    if command -v apparmor_parser >/dev/null 2>&1; then
+      echo "::warning::Fallback: AppArmor-Profil entladen und Start wiederholen"
+      sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
+    fi
+    if ! boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
+      echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte? AppArmor?)"
+      cat "$HOME/i2pd-$name.log" || true
+      exit 1
+    fi
+  done
+}
+
+stop_routers() {
+  # -x vergleicht den Prozessnamen statt der Kommandozeile: sonst wuerde das
+  # Muster auch den sudo-Prozess treffen, der pkill selbst aufruft.
+  sudo pkill -x i2pd || true
+  sleep 2
+}
+
+# Wartet, bis beide SAM-Ports lauschen (echter Verbindungsversuch, kein
+# blinder Sleep — ein offener Port beweist nichts, ein akzeptierter schon).
+sam_listening() {
+  port="$1"
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+}
+
+wait_for_sam() {
+  deadline=$((SECONDS + SAM_WAIT_SECS))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if sam_listening "$SAM_PORT_A" && sam_listening "$SAM_PORT_B"; then
+      echo "SAM-Ports $SAM_PORT_A/$SAM_PORT_B erreichbar"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "::warning::SAM-Ports $SAM_PORT_A/$SAM_PORT_B nach $SAM_WAIT_SECS s nicht erreichbar"
+  return 1
+}
+
+case "${1:-}" in
+  boot)
+    install_apparmor_override
+    start_routers
+    if ! wait_for_sam; then
+      echo "::warning::SAM-Port nicht rechtzeitig offen — beide Router neu starten"
+      stop_routers
+      start_routers
+      wait_for_sam || die "SAM-Ports $SAM_PORT_A/$SAM_PORT_B nicht erreichbar"
+    fi
+    ;;
+  restart)
+    stop_routers
+    start_routers
+    wait_for_sam || die "SAM-Ports $SAM_PORT_A/$SAM_PORT_B nach Neustart nicht erreichbar"
+    ;;
+  wait)
+    wait_for_sam || die "SAM-Ports $SAM_PORT_A/$SAM_PORT_B nicht erreichbar"
+    ;;
+  *)
+    echo "Usage: $0 {boot|restart|wait}" >&2
+    exit 2
+    ;;
+esac

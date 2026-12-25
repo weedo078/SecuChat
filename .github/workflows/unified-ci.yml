@@ -176,123 +176,28 @@ jobs:
         run: npx vitest run
 
       - name: Boot two i2pd routers (SAM 7656/7657, getrennte Datadir)
-        run: |
-          set -euo pipefail
-          # i2pd legt sein Datadir SELBST an: fs::Init() erzeugt <datadir>/destinations
-          # VOR dem ersten Log-Banner. Ein Datadir, das dem Prozess-User nicht gehoert
-          # (z. B. per "sudo mkdir" root-owned), bricht den Start sofort mit
-          # "filesystem error: cannot create directory: Permission denied
-          # [.../destinations]" ab — genau die Ursache der frueheren Fehlschlaege.
-          #
-          # Der Router laeuft deshalb als System-User 'i2pd' (Ubuntu-Paket) und sein
-          # Datadir liegt unter /var/lib/i2pd — genau dort erlaubt das AppArmor-Profil
-          # /etc/apparmor.d/usr.bin.i2pd Schreibzugriffe ("/var/lib/i2pd/** rw").
-          #
-          # i2pd 2.59 kennt nur noch ntcp2/ssu2 ("--ntcp"/"--ssu" sind "Ignored. Always
-          # false"), und der Daemon bricht ab, wenn KEIN Transport bindet ("Failed to
-          # start Transports"). NTCP2/SSU2 laufen daher mit festen, je Instanz
-          # verschiedenen Ports; veroeffentlicht wird nichts (published=false).
-          if ! id i2pd >/dev/null 2>&1; then
-            echo "::error::System-User 'i2pd' fehlt — Paket 'i2pd' nicht korrekt installiert"
-            exit 1
-          fi
-          router_group="$(id -gn i2pd)"
-          sudo install -d -o i2pd -g "$router_group" -m 750 /var/lib/i2pd
-
-          # ── AppArmor: file_lock (k) fuer die PID-Datei im Datadir ────────────
-          # Das Ubuntu-Paket-Profil /etc/apparmor.d/usr.bin.i2pd erlaubt
-          # "/var/lib/i2pd/** rw" — Anlegen und Schreiben der PID-Datei, aber
-          # KEIN file_lock (k). i2pd 2.59 legt die PID-Datei IMMER ins Datadir
-          # (daemon/UnixDaemon.cpp: pidfile == "" → DataDirPath("i2pd.pid")) und
-          # bricht den Start ab, wenn lockf() scheitert — genau der beobachtete
-          # Abbruch "Could not lock pid file ...: Permission denied"
-          # (apparmor="DENIED" operation="file_lock" requested_mask="k").
-          # Das Profil hat dafuer den vorgesehenen Hook
-          # "#include if exists <local/usr.bin.i2pd>" — dort ergaenzen wir "k"
-          # und laden das Profil neu. AppArmor bleibt dabei aktiv.
-          #
-          # Zusaetzlich: abstractions/base enthaelt keine network-Regeln (apparmor
-          # 2.13 wie 3.0) — ohne sie wuerde der Router beim Bind von NTCP2/SSU2/SAM
-          # als Naechstes verweigert. Der Override gilt nur fuer diesen Runner.
-          if command -v apparmor_parser >/dev/null 2>&1; then
-            sudo mkdir -p /etc/apparmor.d/local
-            {
-              echo '# CI-Override (Runner-only, .github/workflows/unified-ci.yml)'
-              echo '/var/lib/i2pd/** rwk,'
-              echo 'network inet stream,'
-              echo 'network inet dgram,'
-              echo 'network inet6 stream,'
-              echo 'network inet6 dgram,'
-            } > "$RUNNER_TEMP/i2pd-aa-local"
-            sudo install -m 644 "$RUNNER_TEMP/i2pd-aa-local" /etc/apparmor.d/local/usr.bin.i2pd
-            if sudo apparmor_parser -r /etc/apparmor.d/usr.bin.i2pd; then
-              echo "AppArmor-Profil mit lokalem Override neu geladen (file_lock + network erlaubt)"
-            else
-              echo "::warning::apparmor_parser -r fehlgeschlagen — Profil wird ersatzweise entladen"
-              sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
-            fi
-          else
-            echo "::warning::apparmor_parser nicht gefunden — AppArmor-Profil bleibt unveraendert"
-          fi
-
-          # Startet einen Router. Rueckgabe 0 = laeuft, 1 = innerhalb der 3-s-Kontrolle gestorben.
-          boot_router() {
-            name="$1"; sam_port="$2"; udp_port="$3"; tcp_port="$4"; ssu_port="$5"
-            datadir="/var/lib/i2pd/ct-$name"
-            sudo rm -rf "$datadir"
-            sudo install -d -o i2pd -g "$router_group" -m 750 "$datadir"
-            # Leere Config-Datei: so wird keine Distro-Config (/etc/i2pd/i2pd.conf)
-            # nachgeladen und der Kommandozeilen-Stand bleibt unveraendert.
-            sudo -u i2pd touch "$datadir/i2pd.conf"
-            echo "datadir $datadir ($(sudo stat -c '%U:%G %a' "$datadir"))"
-            sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" \
-                 --certsdir=/usr/share/i2pd/certificates \
-                 --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" \
-                 --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false \
-                 --i2cp.enabled=false --bob.enabled=false \
-                 --ntcp2.published=false --ssu2.published=false \
-                 --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" \
-                 --notransit --loglevel=info \
-                 > "$HOME/i2pd-$name.log" 2>&1 &
-            pid=$!
-            sleep 3
-            if ! kill -0 "$pid" 2>/dev/null; then
-              return 1
-            fi
-            echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
-            return 0
-          }
-
-          for name in a b; do
-            if [ "$name" = "a" ]; then
-              sam_port=7656; udp_port=7655; tcp_port=23101; ssu_port=23102
-            else
-              sam_port=7657; udp_port=7658; tcp_port=23111; ssu_port=23112
-            fi
-            if boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
-              continue
-            fi
-            # Einmaliger Fallback: unbekannte AppArmor-Denials abfangen, ohne den
-            # Job zu blockieren — Profil entladen und denselben Router neu starten.
-            echo "::warning::i2pd-$name beim ersten Start gestorben — AppArmor-Verdacht:"
-            cat "$HOME/i2pd-$name.log" || true
-            sudo dmesg 2>/dev/null | grep -i apparmor | tail -20 || true
-            if command -v apparmor_parser >/dev/null 2>&1; then
-              echo "::warning::Fallback: AppArmor-Profil entladen und Start wiederholen"
-              sudo apparmor_parser -R /etc/apparmor.d/usr.bin.i2pd || true
-            fi
-            if ! boot_router "$name" "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"; then
-              echo "::error::i2pd-$name ist beim Start gestorben (Flag-Fehler? Rechte? AppArmor?)"
-              cat "$HOME/i2pd-$name.log" || true
-              exit 1
-            fi
-          done
+        # Boot-Block (AppArmor-Override, Datadir-Rechte, zwei Router,
+        # Warten auf die SAM-Ports) liegt in scripts/ci/i2pd-ci.sh — dort
+        # auch die Begruendung fuer "--reseed.urls=": die SAM-Bridge
+        # startet in i2pd 2.59.0 hinter dem NetDB-Reseed, der bei
+        # frischem Datadir immer laeuft und bei nicht erreichbaren
+        # Reseed-Servern in langen HTTPS-Timeouts haengt.
+        run: bash scripts/ci/i2pd-ci.sh boot
 
       - name: Interop — RESULT=OK gegen zwei echte i2pd-Router
         working-directory: ./packages/shared-i2p
         # Health-Wait ≤ 90 s (FR-001); das Skript fragt SAM, bis der Router
         # mit 'HELLO REPLY RESULT=OK' antwortet.
-        run: npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90
+        # Flake-Gegenmassnahme: haengt ein Router im Reseed, kommt der
+        # SAM-Port erst spaeter hoch -> Router neu starten und den
+        # Handshake wiederholen. Der erste Fehlschlag wird nicht
+        # verschluckt; massgeblich ist das Ergebnis des zweiten Versuchs.
+        run: |
+          if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then
+            echo "::warning::SAM-Handshake fehlgeschlagen — Router neu starten und erneut versuchen"
+            bash ../../scripts/ci/i2pd-ci.sh restart
+            npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90
+          fi
 
       - name: Interop — msg → ack über zwei Adapter (Mock-Router, localhost)
         working-directory: ./packages/shared-i2p
