@@ -2,7 +2,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { z } from 'zod';
 import type { User, Contact, Chat, Message, AppSettings, SecuritySettings, ConnectionState, EncryptionState } from '@/types';
-import type { I2PStatus } from '@/services/i2p';
+import type { I2PStatus, I2PDeliveryInfo } from '@/services/i2p';
 import { storageService } from '@/services/storage';
 import { cryptoService } from '@/services/crypto';
 import { i2pService, samService } from '@/services/i2p';
@@ -167,9 +167,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Stable message handler ref — always points to the latest handleIncomingMessage.
   // This avoids stale closure issues when activeChat/user change after initial registration.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- incoming messages have dynamic structure
   const handleIncomingMessageRef = useRef<(from: string, data: any) => void>(() => {});
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- incoming messages have dynamic structure
   const stableMessageHandler = useCallback((from: string, data: any) => {
     handleIncomingMessageRef.current(from, data);
   }, []);
@@ -299,7 +299,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                     decryptedUser.i2pPublicKey,
                     decryptedUser.i2pPrivateKey,
                     decryptedUser.i2pSamDestination,
-                    decryptedUser.i2pAddress
+                    decryptedUser.i2pAddress,
+                    decryptedUser.i2pSamDestinationPub
                   );
                   const savedSettings = await storageService.getSettings();
                   const i2pSettings = savedSettings?.i2p || defaultSettings.i2p;
@@ -396,7 +397,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           savedUser.i2pPublicKey,
           savedUser.i2pPrivateKey,
           savedUser.i2pSamDestination,
-          savedUser.i2pAddress  // Pass the stored I2P address (SAM b32)
+          savedUser.i2pAddress,  // Pass the stored I2P address (SAM b32)
+          savedUser.i2pSamDestinationPub
         );
 
         // Deregister old listeners if already registered (prevents memory leak)
@@ -436,6 +438,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               (!savedUser.i2pSamDestination || status.newDestinationGenerated || savedUser.i2pSamDestination !== identity.samDestination);
             if (needsSamDestinationUpdate) {
               updatedUser = { ...updatedUser, i2pSamDestination: identity.samDestination };
+            }
+            // T022: öffentliche SAM-Destination persistieren (Capacitor-Restore).
+            if (identity?.samDestinationPub && updatedUser.i2pSamDestinationPub !== identity.samDestinationPub) {
+              updatedUser = { ...updatedUser, i2pSamDestinationPub: identity.samDestinationPub };
             }
             // Sync the real SAM b32 address into the user record.
             // Addresses stored during onboarding may be the Ed25519 b32 (wrong)
@@ -642,6 +648,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when SAM connects
   }, [i2pStatus?.samConnected]);
+
+  // T041 (Spec 001): queued→sent→acked — Delivery-Events des Transports in
+  // den Message-Store schreiben. `msgId` ist die App-Message-Id (der Transport
+  // korreliert sie aus dem Payload-JSON); acked wird auf 'delivered' gemappt.
+  useEffect(() => {
+    if (!user?.id) return;
+    const userId = user.id;
+    const handler = async (info: I2PDeliveryInfo): Promise<void> => {
+      try {
+        const message = await storageService.getMessage(info.msgId);
+        if (!message || message.senderId !== userId) return;
+        const next: Message['status'] =
+          info.state === 'acked' ? 'delivered' :
+          info.state === 'failed' ? 'failed' : 'sent';
+        // Monotone Rangfolge — niemals von delivered/read zurückfallen.
+        const rank: Record<Message['status'], number> = {
+          sending: 0, failed: 1, sent: 2, delivered: 3, read: 4,
+        };
+        if (rank[message.status] >= rank[next]) return;
+        const updated: Message = { ...message, status: next };
+        await storageService.saveMessage(updated);
+        setMessages(prev => prev.map(m => m.id === updated.id ? updated : m));
+      } catch (err) {
+        console.warn('[AppContext] delivery update failed:', err);
+      }
+    };
+    i2pService.onDelivery(handler);
+    return () => { i2pService.offDelivery(handler); };
+  }, [user?.id]);
 
   // Retry failed/sending messages when contact comes back online
   useEffect(() => {
@@ -1179,7 +1214,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           decryptedUser.i2pPublicKey,
           decryptedUser.i2pPrivateKey,
           decryptedUser.i2pSamDestination,
-          decryptedUser.i2pAddress  // Pass the stored I2P address (SAM b32)
+          decryptedUser.i2pAddress,  // Pass the stored I2P address (SAM b32)
+          decryptedUser.i2pSamDestinationPub
         );
 
         // Register I2P listeners
@@ -1220,6 +1256,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             console.log('[AppContext] needsSamDestinationUpdate:', needsSamDestinationUpdate, 'userHasDestination:', !!decryptedUser.i2pSamDestination);
             if (needsSamDestinationUpdate) {
               updatedUser = { ...updatedUser, i2pSamDestination: identity.samDestination };
+            }
+            // T022: öffentliche SAM-Destination persistieren (Capacitor-Restore).
+            if (identity?.samDestinationPub && updatedUser.i2pSamDestinationPub !== identity.samDestinationPub) {
+              updatedUser = { ...updatedUser, i2pSamDestinationPub: identity.samDestinationPub };
             }
             if (status.address && status.address !== decryptedUser.i2pAddress) {
               console.log('[AppContext] Updating stored i2p address to SAM b32:', status.address.slice(0, 20) + '...');
