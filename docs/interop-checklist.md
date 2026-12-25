@@ -46,8 +46,24 @@ laufen echte Tunnel, echte Peers und echte Zustellung.
 | 6 | Ack in beiden Richtungen | Zustellstatus „zugestellt" (in-band `ack` mit identischer `msg.id`) |
 | 7 | Protokollversion notieren | `VERSION=3.1` aus dem Client-Log |
 
-## Signatur
+## UI-Check (Spec 006, SC-005)
 
+Zusätzlich zum I2P-Nachweis wird die Oberfläche geprüft — auf dem **Android-Gerät**
+und am **Desktop-Fenster**. Die Prüfpunkte stammen aus den Audit-Befunden in
+`specs/006-hig-ui-optimization/audit.md`.
+
+| # | Prüfung | Erwartung |
+|---|---------|-----------|
+| U1 | Pinch-Zoom auf dem Chat-Thread | Text lässt sich vergrößern (Viewport ohne `user-scalable=no`, C2) |
+| U2 | Chat per Swipe nach links löschen | Bestätigungsdialog erscheint — erst danach wird gelöscht (H3) |
+| U3 | Quick-Lock-FAB antippen (Chatliste) | FAB ist vollständig sichtbar und überdeckt die Bottom-Nav nicht (H5) |
+| U4 | Bottom-Nav „Kontakte" antippen | Kontakte erscheinen als eigener Bereich, nicht als Dialog (H1) |
+| U5 | Icon-Button antippen (Header, Chat-Eingabe) | Zielgröße ≥ 44 px, Bedienelement trifft (M1) |
+| U6 | Desktop-Fenster auf 800 × 600 verkleinern | Chatliste bzw. Chat sichtbar, keine leere Hauptfläche (C3) |
+| U7 | Desktop-Menüleiste, Strg+N / Strg+F / Strg+L | Befehle sind erreichbar und wirken (H6) |
+| U8 | Rechtsklick in ein Textfeld | Kontextmenü mit Kopieren/Einfügen erscheint (H6) |
+
+## Signatur
 Die Zeile wird **erst nach dem tatsächlichen Test auf dem Gerät** ausgefüllt —
 der Nachweis ist ohne Gerätetest nicht gültig.
 

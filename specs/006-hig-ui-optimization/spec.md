@@ -1,6 +1,6 @@
 # Feature Specification: HIG-UI-Optimierung (Desktop + Android)
 
-**Feature Branch**: `006-hig-ui-optimization` | **Created**: 2026-12-26 | **Status**: Draft
+**Feature Branch**: `006-hig-ui-optimization` | **Created**: 2026-12-26 | **Status**: Implementiert (Umsetzung: [plan.md](plan.md), [tasks.md](tasks.md))
 
 ## Problem
 
