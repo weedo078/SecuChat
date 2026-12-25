@@ -145,6 +145,14 @@ router_alive() {
 # Beendet alle i2pd-Prozesse, die zu einem Datadir gehoeren.
 stop_router_for_datadir() {
   sr_datadir="$1"
+  # Primaerquelle: die PID-Datei, die i2pd selbst in sein Datadir schreibt.
+  if sudo test -f "$sr_datadir/i2pd.pid"; then
+    sr_pid="$(sudo cat "$sr_datadir/i2pd.pid" 2>/dev/null | tr -cd '0-9')"
+    if [ -n "$sr_pid" ]; then
+      echo "::warning::Vorgaenger-Router fuer $sr_datadir wird beendet (PID $sr_pid)"
+      sudo kill "$sr_pid" 2>/dev/null || true
+    fi
+  fi
   sr_pids="$(sudo ps -o pid=,args= -C i2pd 2>/dev/null | grep -F -- "--datadir=$sr_datadir" | awk '{print $1}' || true)"
   [ -n "$sr_pids" ] || return 0
   echo "::warning::Reste eines Vorgaenger-Routers fuer $sr_datadir werden beendet (PID: $sr_pids)"
@@ -162,6 +170,37 @@ stop_router_for_datadir() {
   sleep 1
 }
 
+# Beendet jeden Prozess, der einen der uebergebenen Ports haelt.
+# Sicherheitsnetz gegen Reste eines Vorgaenger-Routers: sonst bindet der
+# neue Router die Ports nicht ("bind: Address already in use") und der
+# Job scheitert doppelt. "ss" sieht auch Prozesse eines fremden Users.
+kill_port_holders() {
+  for kph_port in "$@"; do
+    kph_pids="$(sudo ss -lntup 2>/dev/null | grep -E ":${kph_port}[[:space:]]" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
+    for kph_pid in $kph_pids; do
+      echo "::warning::Port $kph_port wird von PID $kph_pid gehalten — Prozess wird beendet"
+      sudo kill "$kph_pid" 2>/dev/null || true
+    done
+  done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kph_busy=""
+    for kph_port in "$@"; do
+      if sudo ss -lntup 2>/dev/null | grep -qE ":${kph_port}[[:space:]]"; then
+        kph_busy="$kph_busy $kph_port"
+      fi
+    done
+    [ -z "$kph_busy" ] && return 0
+    sleep 1
+  done
+  for kph_port in "$@"; do
+    kph_pids="$(sudo ss -lntup 2>/dev/null | grep -E ":${kph_port}[[:space:]]" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
+    for kph_pid in $kph_pids; do
+      sudo kill -9 "$kph_pid" 2>/dev/null || true
+    done
+  done
+  sleep 1
+}
+
 # ── Router ──────────────────────────────────────────────────────────────────
 # Startet einen Router. Rueckgabe 0 = laeuft, 1 = innerhalb der 3-s-Kontrolle
 # gestorben.
@@ -173,6 +212,7 @@ boot_router() {
   # nicht ("bind: Address already in use") und der Nachweis wuerde gegen
   # den alten Prozess laufen.
   stop_router_for_datadir "$datadir"
+  kill_port_holders "$sam_port" "$udp_port" "$tcp_port" "$ssu_port"
   sudo rm -rf "$datadir"
   sudo install -d -o i2pd -g "$ROUTER_GROUP" -m 750 "$datadir"
   # Leere Config-Datei: so wird keine Distro-Config (/etc/i2pd/i2pd.conf)
@@ -212,8 +252,20 @@ boot_router() {
   echo "$i2pd_pid" > "$RUNNER_TMP/i2pd-$name.i2pd.pid"
   # Nachweis, dass UNSER Router den SAM-Port gebunden hat: die SAM-Bridge
   # meldet das im Log. Ohne diesen Beleg lauscht evtl. ein Fremdprozess.
-  if ! grep -q "Starting SAM bridge at 127.0.0.1:$sam_port" "$HOME/i2pd-$name.log"; then
-    echo "::error::i2pd-$name hat keine SAM-Bridge auf $sam_port gestartet"
+  # Format beachten: i2pd 2.59 schreibt "Starting SAM bridge at
+  # 127.0.0.1:[7656|7655]" (TCP|UDP), aeltere Versionen
+  # "Starting SAM bridge at 127.0.0.1:7656". Deshalb den Port aus der
+  # Zeile lesen statt auf einen exakten String zu pruefen — sonst wird ein
+  # gesundes Router als "keine SAM-Bridge" gemeldet und der Fallback
+  # startet einen zweiten Router auf denselben Ports.
+  sam_bridge_port=""
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    sam_bridge_port="$(grep -oE 'Starting SAM bridge at 127\.0\.0\.1:\[?[0-9]+' "$HOME/i2pd-$name.log" 2>/dev/null | grep -oE '[0-9]+$' | head -n 1 || true)"
+    [ -n "$sam_bridge_port" ] && break
+    sleep 1
+  done
+  if [ "$sam_bridge_port" != "$sam_port" ]; then
+    echo "::error::i2pd-$name hat keine SAM-Bridge auf $sam_port gestartet (Log meldet: '$sam_bridge_port')"
     grep -E "SAM bridge|bind:|Exception" "$HOME/i2pd-$name.log" | tail -5 || true
     return 1
   fi
