@@ -6,7 +6,7 @@
  * (FR-002: „lokal + CI identisch").
  *
  * MODI
- *   --mode mock   (Default; das CI-Gate)
+ *   --mode mock   (das CI-Gate — im Aufruf explizit angeben)
  *       EIN MockSamRouter bedient BEIDE Clients:
  *         · Node-Adapter    → echte TCP-Sockets auf 127.0.0.1
  *         · In-Memory-Adapter → MemSocket-Paare
@@ -14,7 +14,9 @@
  *       derselben Wire-Spezifikation tauschen eine Nachricht inkl. Ack aus.
  *       Deterministisch, kein Netz, Sekunden statt Minuten (SC-002).
  *
- *   --mode real   (lokal, manuell)
+ *   --mode real   (Default; lokal, manuell) — der Aufruf ohne --mode
+ *                  spricht die zwei lokalen i2pd-Router an (T052-Aufruf aus
+ *                  specs/001-unified-i2p-connectivity/quickstart.md)
  *       Zwei echte i2pd-Router mit getrenntem Datadir, SAM 7656/7657.
  *       --phase handshake beweist RESULT=OK gegen echtes i2pd (FR-001).
  *       --phase interop braucht einen echten I2P-Tunnel (1–10 min) und ist
@@ -30,6 +32,7 @@
  *   npx tsx scripts/interop-e2e.mjs --mode mock --phase all
  *   npx tsx scripts/interop-e2e.mjs --mode real --phase handshake
  *   npx tsx scripts/interop-e2e.mjs --mode real --phase all --timeout 600
+ *   npx tsx scripts/interop-e2e.mjs                      (Default = real, T052-Aufruf)
  *
  * EXIT-CODE 0 nur, wenn ALLE Prüfungen grün sind. Die letzte Zeile ist
  * `RESULT=OK` bzw. `RESULT=FAIL` (maschinenlesbar für CI, SC-001).
@@ -47,11 +50,12 @@ import { startTcpMockRouter } from '../packages/shared-i2p/test/mock-tcp-router.
 const USAGE = `Usage:
   npx tsx scripts/interop-e2e.mjs [--mode mock|real] [--phase all|handshake|interop]
                                   [--sam-a host:port] [--sam-b host:port]
-                                  [--timeout seconds] [--ready-timeout seconds]`;
+                                  [--timeout seconds] [--ready-timeout seconds]
+  Default: --mode real --phase all (T052-Aufruf); das CI-Gate ruft --mode mock explizit auf.`;
 
 const { values } = parseArgs({
   options: {
-    mode: { type: 'string', default: 'mock' },
+    mode: { type: 'string', default: 'real' },
     phase: { type: 'string', default: 'all' },
     'sam-a': { type: 'string', default: '127.0.0.1:7656' },
     'sam-b': { type: 'string', default: '127.0.0.1:7657' },
