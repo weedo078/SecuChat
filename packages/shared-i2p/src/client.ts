@@ -236,8 +236,19 @@ export class SamClient {
       this.setStatus('reconnecting', err?.message ?? 'control plane lost');
       this.streams?.clear();
       this.acceptActive = false;
-      void this.connectLoop(gen, false);
+      // FR-005: gedeckelter Backoff statt sofortigem Neuversuch. Ohne
+      // Wartezeit dreht der Loop, sobald der Router nicht antwortet — der
+      // CI-Lauf 51829102864 produzierte 100 MB Log voller
+      // "status -> reconnecting" im Millisekunden-Takt.
+      void this.reconnectWithBackoff(gen);
     }
+  }
+
+  private async reconnectWithBackoff(gen: number): Promise<void> {
+    const delay = this.backoff.next();
+    await this.sleep(delay);
+    if (!this.isCurrent(gen)) return;
+    void this.connectLoop(gen, false);
   }
 
   private async establish(): Promise<void> {
