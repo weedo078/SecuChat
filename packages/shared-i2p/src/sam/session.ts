@@ -184,6 +184,12 @@ export async function destGenerate(
 export interface SessionCreateOptions {
   id: string;
   destPrivB64: string;
+  /**
+   * Oeffentlicher Schluessel, falls bekannt (wiederhergestellte Identitaet).
+   * i2pd beantwortet SESSION CREATE mit den PRIVATEN Keys — die oeffentliche
+   * Destination kommt deshalb aus DEST GENERATE (also von hier).
+   */
+  destPubB64?: string;
   options?: Record<string, string>;
 }
 
