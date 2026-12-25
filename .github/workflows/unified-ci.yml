@@ -178,44 +178,47 @@ jobs:
       - name: Boot two i2pd routers (SAM 7656/7657, getrennte Datadir)
         run: |
           set -euo pipefail
-          # Flag-Namen aus der i2pd-Doku (2.4x):
-          #  · SAM ist AUS, solange sam.port nicht gesetzt ist → muss explizit sein.
-          #  · http.enabled (Webconsole 7070), httpproxy (4444), socksproxy (4447) und
-          #    i2cp (7654) binden Ports → aus, sonst kollidieren beide Instanzen.
-          #  · sam.portudp (7655) bekommt je Instanz einen eigenen Port.
-          #  · --notransit: kein Transit-Tunnel, kein Floodfill (Spec 003: Infra-Router
-          #    sind Out of Scope).
-          #  · Achtung: es gibt KEIN --tunnels.enabled — i2pd bricht bei unbekannten
-          #    Flags sofort ab. Bool-Switches (ntcp, ssu) nehmen kein Argument;
-          #    sie werden mit --no-<name> abgeschaltet — sofern vorhanden.
-          extra_flags=""
-          if i2pd --help 2>&1 | grep -q -- '--no-ntcp'; then
-            extra_flags="--no-ntcp --no-ssu"
-            echo "Transports abgeschaltet (--no-ntcp --no-ssu): kein Netzzugang des Runners"
-          else
-            echo "HINWEIS: --no-ntcp wird von dieser i2pd-Version nicht angeboten — Router bleibt netzfähig (kein Transit)"
+          # i2pd legt sein Datadir SELBST an: fs::Init() erzeugt <datadir>/destinations
+          # VOR dem ersten Log-Banner. Ein Datadir, das dem Prozess-User nicht gehoert
+          # (z. B. per "sudo mkdir" root-owned), bricht den Start sofort mit
+          # "filesystem error: cannot create directory: Permission denied
+          # [.../destinations]" ab — genau die Ursache der frueheren Fehlschlaege.
+          #
+          # Der Router laeuft deshalb als System-User 'i2pd' (Ubuntu-Paket) und sein
+          # Datadir liegt unter /var/lib/i2pd — genau dort erlaubt das AppArmor-Profil
+          # /etc/apparmor.d/usr.bin.i2pd Schreibzugriffe ("/var/lib/i2pd/** rw").
+          #
+          # i2pd 2.59 kennt nur noch ntcp2/ssu2 ("--ntcp"/"--ssu" sind "Ignored. Always
+          # false"), und der Daemon bricht ab, wenn KEIN Transport bindet ("Failed to
+          # start Transports"). NTCP2/SSU2 laufen daher mit festen, je Instanz
+          # verschiedenen Ports; veroeffentlicht wird nichts (published=false).
+          if ! id i2pd >/dev/null 2>&1; then
+            echo "::error::System-User 'i2pd' fehlt — Paket 'i2pd' nicht korrekt installiert"
+            exit 1
           fi
-          # Das Ubuntu-Paket startet den Router ueber einen Wrapper, der in einen
-          # dedizierten System-User wechselt. Deshalb kann der Router das Datadir
-          # des Runners NICHT beschreiben ("Permission denied
-          # [.../destinations]") — das Datadir gehoert dem Router-User.
-          router_user="root"
-          for candidate in i2pd nobody; do
-            if id "$candidate" >/dev/null 2>&1; then router_user="$candidate"; break; fi
-          done
-          echo "Router-User: $router_user (Job läuft als $(id -un))"
+          router_group="$(id -gn i2pd)"
+          sudo install -d -o i2pd -g "$router_group" -m 750 /var/lib/i2pd
           for name in a b; do
-            if [ "$name" = "a" ]; then sam_port=7656; udp_port=7655; else sam_port=7657; udp_port=7658; fi
-            datadir="$HOME/i2pd-$name"
+            if [ "$name" = "a" ]; then
+              sam_port=7656; udp_port=7655; tcp_port=23101; ssu_port=23102
+            else
+              sam_port=7657; udp_port=7658; tcp_port=23111; ssu_port=23112
+            fi
+            datadir="/var/lib/i2pd/ct-$name"
             sudo rm -rf "$datadir"
-            sudo mkdir -p "$datadir"
-            sudo chown -R "$router_user" "$datadir"
+            sudo install -d -o i2pd -g "$router_group" -m 750 "$datadir"
+            # Leere Config-Datei: so wird keine Distro-Config (/etc/i2pd/i2pd.conf)
+            # nachgeladen und der Kommandozeilen-Stand bleibt unveraendert.
+            sudo -u i2pd touch "$datadir/i2pd.conf"
             echo "datadir $datadir ($(sudo stat -c '%U:%G %a' "$datadir"))"
-            i2pd --datadir="$datadir" \
+            sudo -u i2pd i2pd --datadir="$datadir" --conf="$datadir/i2pd.conf" \
+                 --certsdir=/usr/share/i2pd/certificates \
                  --sam.enabled=true --sam.address=127.0.0.1 --sam.port="$sam_port" --sam.portudp="$udp_port" \
                  --httpproxy.enabled=false --socksproxy.enabled=false --http.enabled=false \
                  --i2cp.enabled=false --bob.enabled=false \
-                 --notransit --loglevel=info $extra_flags \
+                 --ntcp2.published=false --ssu2.published=false \
+                 --port="$tcp_port" --ntcp2.port="$tcp_port" --ssu2.port="$ssu_port" \
+                 --notransit --loglevel=info \
                  > "$HOME/i2pd-$name.log" 2>&1 &
             pid=$!
             sleep 3
@@ -224,7 +227,7 @@ jobs:
               cat "$HOME/i2pd-$name.log" || true
               exit 1
             fi
-            echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port)"
+            echo "i2pd-$name gestartet (SAM $sam_port, UDP $udp_port, NTCP2 $tcp_port)"
           done
 
       - name: Interop — RESULT=OK gegen zwei echte i2pd-Router
@@ -241,13 +244,18 @@ jobs:
         if: failure()
         run: |
           echo "=== i2pd-a.log ==="
-          tail -n 60 "$HOME/i2pd-a.log" 2>/dev/null || true
+          tail -n 80 "$HOME/i2pd-a.log" 2>/dev/null || true
           echo "=== i2pd-b.log ==="
-          tail -n 60 "$HOME/i2pd-b.log" 2>/dev/null || true
-          echo "=== Datadir ==="
-          ls -ld "$HOME/i2pd-a" "$HOME/i2pd-b" 2>/dev/null || true
-          echo "=== i2pd --help ==="
-          i2pd --help 2>&1 | head -80 || true
+          tail -n 80 "$HOME/i2pd-b.log" 2>/dev/null || true
+          echo "=== Datadirs ==="
+          sudo ls -ld /var/lib/i2pd /var/lib/i2pd/ct-a /var/lib/i2pd/ct-b 2>/dev/null || true
+          echo "=== Router-Prozesse ==="
+          ps -eo user,pid,args | grep -E '[i]2pd --datadir' || true
+          echo "=== AppArmor ==="
+          sudo cat /etc/apparmor.d/usr.bin.i2pd 2>/dev/null | head -30 || true
+          sudo dmesg 2>/dev/null | grep -i apparmor | tail -10 || true
+          echo "=== i2pd --version ==="
+          i2pd --version 2>&1 | head -5 || true
 
   # ═══════════════════════════════════════════════════════════════
   # SECURITY CHECKS
