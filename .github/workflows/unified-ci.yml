@@ -148,9 +148,17 @@ jobs:
         working-directory: ./electron
         run: npm ci --no-audit --no-fund
 
+      # Der Electron-Test laedt den shared-i2p-DIST-Build zur Laufzeit
+      # (Electron laedt shared-i2p aus extraResources). Ohne diesen
+      # Build schlug der SAM-Handshake-Test auf CI fehl (der Import
+      # fand die dist-Dateien nicht).
+      - name: Install shared-i2p dependencies
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
       - name: Electron unit tests
         working-directory: ./electron
-        run: npx vitest run
+        run: npm test
 
   # ═══════════════════════════════════════════════════════════════
   # INTEROP PROOF (Spec 003) — FR-001 / SC-001 / SC-002

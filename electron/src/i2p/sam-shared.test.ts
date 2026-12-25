@@ -18,6 +18,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createServer, type Server, type Socket } from 'node:net';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -79,9 +80,24 @@ async function startFakeSamServer(): Promise<{ port: number; close: () => Promis
   };
 }
 
+/**
+ * Der Electron-Prozess laedt shared-i2p zur Laufzeit aus dem DIST-Build
+ * (electron-builder: extraResources "shared-i2p"). Fehlt der Build, gibt es
+ * hier eine klare Anweisung statt eines unleserlichen Import-Fehlers.
+ */
+function distEntry(): string {
+  const entry = sharedNodeAdapterEntry();
+  if (!existsSync(entry)) {
+    throw new Error(
+      'shared-i2p-Dist fehlt: ' + entry + ' — zuerst bauen: npm --prefix ../packages/shared-i2p run build:dist'
+    );
+  }
+  return entry;
+}
+
 describe('shared-i2p im Electron-Main-Prozess', () => {
   it('laedt den Node-Adapter aus dem Subpath-Export', async () => {
-    const entry = sharedNodeAdapterEntry();
+    const entry = distEntry();
     expect(entry.endsWith(join('adapters', 'node-adapter.js'))).toBe(true);
 
     const indexEntry = join(entry, '..', '..', 'index.js');
@@ -98,9 +114,10 @@ describe('shared-i2p im Electron-Main-Prozess', () => {
     'SAM-Handshake laeuft ueber echtes TCP mit dem Subpath-Adapter',
     async () => {
       const server = await startFakeSamServer();
-      const indexEntry = join(sharedNodeAdapterEntry(), '..', '..', 'index.js');
+      const entry = distEntry();
+      const indexEntry = join(entry, '..', '..', 'index.js');
       const index = (await import(pathToFileURL(indexEntry).href)) as unknown as DistIndex;
-      const nodeMod = (await import(pathToFileURL(sharedNodeAdapterEntry()).href)) as unknown as DistNodeAdapter;
+      const nodeMod = (await import(pathToFileURL(entry).href)) as unknown as DistNodeAdapter;
 
       try {
         const transport = index.createLineTransport({
