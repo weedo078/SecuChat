@@ -397,6 +397,18 @@ export class SamClient {
   // ---------------------------------------------------------------- sending
 
   /**
+   * Dials the contact's stream WITHOUT sending a message (FR-003: exactly one
+   * live connection per contact, ContactStreamCache dedups concurrent dials).
+   * Resolves when the STREAM CONNECT succeeded; throws otherwise. Inbound
+   * envelopes on the new stream (ack/ping/msg) are handled as usual.
+   */
+  async connectPeer(peer: string): Promise<void> {
+    const peerB32 = await normalizePeerAddress(peer);
+    const conn = await this.connFor(peerB32);
+    this.attachInboundStream(conn, peerB32);
+  }
+
+  /**
    * Queues an outbound message (crash-safe first) and attempts one immediate
    * drain. Returns the msg.id for ack correlation. NO retry loop here — drains
    * are triggered by: enqueue, session-recovery and explicit calls only.

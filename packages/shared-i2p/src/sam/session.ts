@@ -12,7 +12,6 @@ import type { Bytes, DuplexSocket, OpenSocketOptions, Unsubscribe } from '../ada
 import { encodeLine, LineParser } from './parser.js';
 import { buildHelloLine, parseHelloReply } from './hello.js';
 import {
-  SamError,
   SamProtocolError,
   SamTimeoutError,
   expectOk,
