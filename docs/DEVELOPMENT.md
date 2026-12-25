@@ -13,7 +13,7 @@ Diese Datei enthält Informationen für Entwickler, die an SecuChat mitwirken m�
 | Styling | Tailwind CSS + shadcn/ui |
 | Desktop | Electron 33 |
 | Cryptography | OpenPGP.js (ECC curve25519) |
-| Anonymization | I2P via SAM v3.1 protocol (bundled i2pd) |
+| Anonymization | I2P via SAM v3.1 — geteilter Client `packages/shared-i2p` (Spec 001, bundled i2pd) |
 | Storage | IndexedDB (local, encrypted at rest) |
 | Contact exchange | `.secuchat` file import/export |
 
@@ -29,8 +29,13 @@ SecuChat (Electron)
 └── renderer (React app)
     ├── cryptoService   — PGP key generation, encrypt/decrypt
     ├── i2pService      — Identity, peer management, send/receive
-    ├── samService      — SAM v3.1 protocol client
+    ├── samService      — SAM v3.1 protocol client (Migration → shared-i2p)
     └── storageService  — IndexedDB, AES-GCM encrypted keys
+
+packages/shared-i2p   — EIN SAM-v3.1-Client für alle Plattformen (Spec 001):
+                        Wire-Protokoll, NDJSON-Framing, Reconnect-Backoff,
+                        idempotente Outbox, msg/ack. Adapter: node (Electron),
+                        capacitor (Android), ws (Web/PWA via sam-proxy).
 ```
 
 The browser renderer cannot do raw TCP, so the Electron main process runs an inline WebSocket-to-TCP bridge for the SAM protocol:
@@ -41,10 +46,31 @@ Renderer (WebSocket :7657) → Electron main → i2pd SAM (TCP :7656)
 
 ---
 
+## Spec-Driven Development (Spec-Kit)
+
+Features werden vor dem Code spezifiziert (siehe `CLAUDE.md`): Spec lesen → Verfassung prüfen (`.specify/memory/constitution.md`, Art. II: Wire-Code nur EINMAL in `packages/shared-i2p`) → Tasks abarbeiten (`specs/NNN-name/tasks.md`).
+
+### Shared-I2P-Paket entwickeln
+
+```bash
+cd packages/shared-i2p
+npm install
+npm test        # vitest — 91 Tests: Wire-Suite × 4 Adapter + Unit + Lifecycle
+npm run typecheck
+```
+
+Die Wire-Suite läuft identisch gegen In-Memory-, Node-TCP-, Capacitor-Mock- und WebSocket-Adapter (SC-001). Details und Integrationsanleitung: `packages/shared-i2p/README.md`. Interop-E2E gegen zwei lokale i2pd-Router: `npx tsx scripts/interop-e2e.mjs` (Vorbereitung Spec 003).
+
+---
+
 ## Project Structure
 
 ```
 SecuChat/
+├── packages/
+│   └── shared-i2p/             # Geteilter SAM-v3.1-Client (Spec 001)
+│       ├── src/                # sam/, framing/, resilience/, adapters/, client.ts
+│       └── test/               # Wire-Suite, Mock-Router, Lifecycle-Tests
 ├── app/                        # React/Vite frontend source
 │   └── src/
 │       ├── components/custom/  # App components
@@ -60,6 +86,9 @@ SecuChat/
 │       ├── linux/i2pd          # i2pd Binary (CI-downloaded, not in repo)
 │       └── certificates/       # I2P network certificates (in repo)
 ├── sam-proxy/                  # Standalone SAM proxy (dev use only)
+├── scripts/
+│   └── interop-e2e.mjs         # E2E: zwei Router, msg→ack < 10 s (Spec 001/003)
+├── specs/                      # Spec-Kit: specs/001-unified-i2p-connectivity/ …
 └── plan/                       # Project docs & architecture notes
 ```
 
@@ -111,6 +140,10 @@ cd app
 npm run build      # Type-check + production build (→ app/dist/)
 npm run lint       # ESLint
 npx tsc --noEmit   # TypeScript check only
+
+cd packages/shared-i2p
+npm test           # Wire-Suite + Unit-Tests des geteilten SAM-Clients
+npm run typecheck
 ```
 
 ---
@@ -124,6 +157,8 @@ Every push to `main` automatically:
 
 Workflows: `.github/workflows/`
 
+Interop-Nachweis (Spec 003): zwei lokale Router, eine Nachricht, ein Ack als CI-Job — ohne grünen Interop-Job kein Release (Verfassung Art. VI).
+
 ---
 
 ## Security Details
@@ -132,6 +167,7 @@ Workflows: `.github/workflows/`
 - I2P Garlic routing hides both sender and receiver
 - No central server, no user accounts, no logs
 - Private key is passphrase-protected and AES-GCM encrypted at rest (PBKDF2, 100k iterations)
+- Logging nur mit Kurzformen (b32-Präfixe) — nie Payloads oder Destination-Schlüssel (Verfassung Art. III)
 
 ---
 
