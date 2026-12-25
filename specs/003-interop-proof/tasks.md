@@ -10,12 +10,18 @@ description: "Task list for 003-interop-proof"
 
 **Stand (Branch `003-interop-proof`)**: Phasen 1–3 umgesetzt. Der CI-Job
 `interop-i2p` läuft auf jedem PR gegen `001-unified-i2p-connectivity` /
-`003-interop-proof` und gegen `main` / `develop`. Der Job war zuletzt
-rot — nicht am Interop-Nachweis selbst, sondern am Boot der Router: das
-Boot-Skript meldete den laufenden Router als tot ("i2pd-a laeuft nicht
-(PID='')"), startete im Fallback einen zweiten Router auf denselben Ports
-("bind: Address already in use") und brach ab (T019). Der msg→ack-Nachweis
-über den Mock-Router (localhost) liegt bei 50–60 ms (SLA 10 s).
+`003-interop-proof` und gegen `main` / `develop` — und ist grün: beide
+echten i2pd antworten mit `HELLO REPLY RESULT=OK` und
+`SESSION STATUS RESULT=OK` (im Router-Log belegt), der msg→ack-Nachweis
+über zwei Adapter (Mock-Router, localhost) liegt bei 50–52 ms (SLA 10 s).
+
+Der Job war zwischenzeitlich rot — nicht am Interop-Nachweis selbst,
+sondern am Boot der Router: das Boot-Skript meldete den laufenden Router
+als tot (PID-Erkennung ohne `sudo`), und der SAM-Bridge-Nachweis prüfte
+auf ein Log-Format, das i2pd 2.59 nicht schreibt (`[7656|7655]`). Der
+Fallback startete daraufhin einen zweiten Router auf denselben Ports
+("bind: Address already in use") und der Job brach ab. Beides ist in T019
+behoben.
 
 Der erste Lauf gegen echtes i2pd hat vier echte Protokoll-Divergenzen
 aufgedeckt (Beleg: i2pd 2.59.0, `libi2pd_client/SAM.h` und `SAM.cpp`):
