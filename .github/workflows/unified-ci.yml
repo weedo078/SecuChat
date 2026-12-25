@@ -398,6 +398,12 @@ jobs:
         working-directory: ./packages/shared-i2p
         run: npm ci --no-audit --no-fund
 
+      # EBUSY beim Kopieren nach win-unpacked: der Defender-Scan des
+      # Windows-Runners sperrt die Datei genau waehrend des Kopierens
+      # (dieselbe Fehlerklasse wie lokal). Der Build bricht ab, obwohl am
+      # Code nichts falsch ist — deshalb bis zu drei Versuche mit Pause.
+      # Bewusst KEINE Defender-Ausnahme (SC-003: kein ausgelieferter Code
+      # aendert die Defender-Konfiguration).
       - name: Build Electron (Windows)
         working-directory: ./electron
         env:
@@ -408,7 +414,20 @@ jobs:
           # dann weiterhin ohne UAC, meldet aber 'Unbekannter Herausgeber'.
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm run dist:win
+        shell: pwsh
+        run: |
+          $max = 3
+          for ($i = 1; $i -le $max; $i++) {
+            Write-Host "=== electron-builder Versuch $i von $max ==="
+            npm run dist:win
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "::warning::Versuch $i fehlgeschlagen (Exit $LASTEXITCODE) — EBUSY durch den Defender-Scan ist transient."
+            if (Test-Path release/win-unpacked) {
+              Remove-Item -Recurse -Force release/win-unpacked -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Seconds 20
+          }
+          exit 1
 
       # Spec 007 / SC-001: Der Windows-Build MUSS den I2P-Router mit
       # ausliefern. Ohne diesen Schritt faellt genau der Fehler durch, den
@@ -792,6 +811,10 @@ jobs:
         working-directory: ./packages/shared-i2p
         run: npm ci --no-audit --no-fund
 
+      # EBUSY beim Kopieren nach win-unpacked: der Defender-Scan des
+      # Windows-Runners sperrt die Datei genau waehrend des Kopierens
+      # (dieselbe Fehlerklasse wie im PR-Job). Deshalb bis zu drei
+      # Versuche mit Pause. Bewusst KEINE Defender-Ausnahme (SC-003).
       - name: Build Electron
         working-directory: ./electron
         env:
@@ -799,7 +822,23 @@ jobs:
           # Spec 007 / FR-011: Signatur-Anschlussstelle (siehe PR-Job).
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm ci && npm run build && npx electron-builder --win --publish never
+        shell: pwsh
+        run: |
+          npm ci
+          $max = 3
+          for ($i = 1; $i -le $max; $i++) {
+            Write-Host "=== electron-builder Versuch $i von $max ==="
+            npm run build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npx electron-builder --win --publish never
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Host "::warning::Versuch $i fehlgeschlagen (Exit $LASTEXITCODE) — EBUSY durch den Defender-Scan ist transient."
+            if (Test-Path release/win-unpacked) {
+              Remove-Item -Recurse -Force release/win-unpacked -ErrorAction SilentlyContinue
+            }
+            Start-Sleep -Seconds 20
+          }
+          exit 1
 
       - name: Verify bundled I2P router
         shell: pwsh
