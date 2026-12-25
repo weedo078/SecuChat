@@ -131,7 +131,9 @@ vi.mock('node:net', () => {
       });
       return s;
     }),
-    Socket: vi.fn(() => makeFakeSocket()),
+    // vitest 5: vi.fn-Implementierungen muessen 'function'/'class' sein,
+    // sonst ist der Mock nicht konstruierbar ("is not a constructor").
+    Socket: vi.fn(function () { return makeFakeSocket(); }),
   };
 });
 
@@ -450,7 +452,7 @@ describe('I2PPlugin.generateNewPrivKey (Task 7 wiring)', () => {
 
     // The persisted bytes must round-trip through computeB32FromPrivKey
     // and produce a valid [.b32.i2p] address.
-    const { computeB32FromPrivKey } = await import('./destination-gen');
+    const { computeB32FromPrivKey } = await import('./destination-gen.js');
     const b32 = await computeB32FromPrivKey(persisted!);
     expect(b32).toMatch(/^[a-z2-7]{52}\.b32\.i2p$/);
   });

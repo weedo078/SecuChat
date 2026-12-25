@@ -97,7 +97,7 @@ export function openWsSocket(url: string, timeoutMs: number): Promise<DuplexSock
           if (typeof data === 'string') {
             ws.send(data);
           } else {
-            ws.send(data as unknown as ArrayBufferView);
+            ws.send(new Uint8Array(data));
           }
         },
         end() {

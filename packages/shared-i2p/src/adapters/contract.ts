@@ -76,9 +76,9 @@ export interface CreateSessionOptions {
   /** SAM private destination, base64. Persisted encrypted by the app (Art. IV). */
   destPrivB64: string;
   /**
-   * Public destination if already known (restored identity). The line transport
-   * ignores it (the router echoes it in SESSION STATUS); the capacitor adapter
-   * needs it because the native plugin does not return it on createSession.
+   * Public destination if already known (restored identity). i2pd echoes the
+   * PRIVATE keys in SESSION STATUS (SAM.cpp:516), so both transports use this
+   * value as the authoritative public destination.
    */
   destPubB64?: string;
   /** Extra SAM session options (e.g. `i2cp.leaseSetEncType`). */

@@ -38,6 +38,7 @@
     "electron-updater": "^6.8.9"
   },
   "overrides": {
+    "node-abi": "^4.45.0",
     "lodash": "^4.17.21",
     "tar": "^7.5.11",
     "@xmldom/xmldom": "^0.8.12",

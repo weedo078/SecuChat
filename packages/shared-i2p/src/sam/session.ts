@@ -15,6 +15,7 @@ import {
   SamProtocolError,
   SamTimeoutError,
   expectOk,
+  expectOkOptional,
   parseSamLine,
   type DestReply,
   type NamingReply,
@@ -23,6 +24,12 @@ import {
 } from './types.js';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * i2pd legt eine Session erst an, wenn der Router bereit ist (LeaseSet +
+ * erster Outbound-Tunnel) — auf einem frischen Router dauert das deutlich
+ * laenger als die 30 s der ControlChannel.
+ */
+const SESSION_CREATE_TIMEOUT_MS = 70_000;
 
 export interface ControlChannelOptions {
   requestTimeoutMs?: number;
@@ -48,8 +55,10 @@ export class ControlChannel {
   private readonly offData: Unsubscribe;
   private readonly offEnd: Unsubscribe;
   private readonly offError: Unsubscribe;
+  private readonly socket: DuplexSocket;
 
-  constructor(private readonly socket: DuplexSocket, opts: ControlChannelOptions = {}) {
+  constructor(socket: DuplexSocket, opts: ControlChannelOptions = {}) {
+    this.socket = socket;
     this.requestTimeoutMs = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.offData = socket.onData((chunk: Bytes) => this.onChunk(chunk));
     this.offEnd = socket.onEnd(() => this.handleClose(undefined));
@@ -169,7 +178,7 @@ export async function destGenerate(
 ): Promise<DestReply> {
   const sig = opts.signatureType ?? '7';
   const reply = await control.request(`DEST GENERATE SIGNATURE_TYPE=${sig}`);
-  expectOk(reply, 'DEST GENERATE');
+  expectOkOptional(reply, 'DEST GENERATE');
   const pub = reply.kv['PUB'];
   const priv = reply.kv['PRIV'];
   if (!pub || !priv) {
@@ -181,6 +190,12 @@ export async function destGenerate(
 export interface SessionCreateOptions {
   id: string;
   destPrivB64: string;
+  /**
+   * Oeffentlicher Schluessel, falls bekannt (wiederhergestellte Identitaet).
+   * i2pd beantwortet SESSION CREATE mit den PRIVATEN Keys — die oeffentliche
+   * Destination kommt deshalb aus DEST GENERATE (also von hier).
+   */
+  destPubB64?: string;
   options?: Record<string, string>;
 }
 
@@ -195,10 +210,21 @@ export async function sessionCreate(control: ControlChannel, opts: SessionCreate
   // Default option set per data-model.md; caller-provided options are appended.
   const options = { 'i2cp.leaseSetEncType': '6,4', ...opts.options };
   for (const [k, v] of Object.entries(options)) parts.push(`${k}=${v}`);
-  const reply = await control.request(parts.join(' '));
+  // Eigenes Timeout: der Default (30 s) bricht auf einem frischen Router
+  // ab, bevor i2pd die Session angelegt hat — der Retry laeuft dann in
+  // DUPLICATED_ID (die Session existiert ja schon).
+  const reply = await control.request(parts.join(' '), SESSION_CREATE_TIMEOUT_MS);
   expectOk(reply, 'SESSION CREATE');
-  const dest = reply.kv['DEST'];
-  if (!dest) throw new SamProtocolError('SESSION STATUS without DEST');
+  // i2pd 2.59: "SESSION STATUS RESULT=OK DESTINATION=%s" (libi2pd_client/SAM.h).
+  // Manche mobilen SAM-Implementierungen antworten stattdessen mit "DEST".
+  // Achtung: i2pd beantwortet SESSION CREATE mit "SESSION STATUS RESULT=OK
+  // DESTINATION=<private Keys>" (SAM.cpp:516) — das ist NICHT die oeffentliche
+  // Destination. Verlaessliche Quelle ist der vom Aufrufer uebergebene
+  // oeffentliche Schluessel (aus DEST GENERATE); der Reply-Wert wird nur
+  // genommen, wenn er gerade NICHT der private Schluessel ist.
+  const replyDest = reply.kv['DESTINATION'] ?? reply.kv['DEST'] ?? '';
+  const dest = opts.destPubB64 ?? (replyDest === opts.destPrivB64 ? '' : replyDest);
+  if (!dest) throw new SamProtocolError('SESSION STATUS without public destination');
   return { id: opts.id, destB64: dest, kv: reply.kv };
 }
 

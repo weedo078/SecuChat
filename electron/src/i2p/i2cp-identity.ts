@@ -3,9 +3,9 @@ import * as ed from '@noble/ed25519';
 
 /**
  * Wire up a synchronous SHA-512 implementation so that `ed.sign` and
- * `ed.verify` can run synchronously. noble-ed25519 v2.x ships only an
+ * `ed.verify` can run synchronously. noble-ed25519 v3.x ships only an
  * async SHA-512 by default; without this wiring the sync sign path
- * throws "sha512Sync is undefined".
+ * throws "hashes.sha512 is not set".
  *
  * We use Node's built-in `crypto.createHash` because:
  *   1. It is sync, deterministic, and FIPS-compliant.
@@ -13,12 +13,14 @@ import * as ed from '@noble/ed25519';
  *
  * Subsequent tasks (session-creator, message-stream) depend on sync
  * signing/verification, so this module-level side effect is intentional.
+ *
+ * v3 API: the sync provider sits in `ed.hashes.sha512` (v2.x used
+ * `ed.etc.sha512Sync`). The slot takes ONE message buffer — v3 hashes
+ * prefix||message internally — so the variadic v2 semantics are gone.
  */
-ed.etc.sha512Sync = (...messages: Uint8Array[]): Uint8Array => {
+ed.hashes.sha512 = (message: Uint8Array): Uint8Array<ArrayBuffer> => {
   const hash = createHash('sha512');
-  for (const m of messages) {
-    hash.update(m);
-  }
+  hash.update(message);
   return new Uint8Array(hash.digest());
 };
 

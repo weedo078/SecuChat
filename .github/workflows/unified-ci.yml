@@ -2,9 +2,11 @@ name: Unified CI/CD (Electron + Android + Release)
 
 on:
   push:
-    branches: [main, develop]
+    # 001/003 sind die Feature-Branches der I2P-Spec-Kette (Spec 001 → 003).
+    # Ohne sie löst ein PR gegen 001 diesen Workflow gar nicht erst aus.
+    branches: [main, develop, '001-unified-i2p-connectivity', '003-interop-proof']
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, '001-unified-i2p-connectivity', '003-interop-proof']
   workflow_dispatch:
     inputs:
       tag:
@@ -140,6 +142,147 @@ jobs:
         run: npm run build
 
   # ═══════════════════════════════════════════════════════════════
+  # INTEROP PROOF (Spec 003) — FR-001 / SC-001 / SC-002
+  #
+  # Zwei Nachweise in einem Job:
+  #   1. mock: msg → ack zwischen zwei Client-Implementierungen (Node-Adapter
+  #      über echte TCP-Sockets, In-Memory-Adapter) auf localhost — deterministisch.
+  #   2. real: zwei echte i2pd-Router (SAM 7656/7657, getrennte Datadir) —
+  #      wörtliches RESULT=OK aus dem Router-Protokoll.
+  # ═══════════════════════════════════════════════════════════════
+  interop-i2p:
+    name: Interop Proof (i2pd + shared-i2p)
+    runs-on: ubuntu-latest
+    # SC-002: gesamte Job-Laufzeit < 10 min (inkl. Router-Boot).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install i2pd (FR-001)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y i2pd
+
+      - name: Install shared-i2p dependencies
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
+      - name: shared-i2p suite (Wire-Suite × 4 Adapter)
+        working-directory: ./packages/shared-i2p
+        run: npx vitest run
+
+      - name: Boot two i2pd routers (SAM 7656/7657, getrennte Datadir)
+        # Boot-Block (AppArmor-Override, Datadir-Rechte, zwei Router,
+        # Warten auf die SAM-Ports) liegt in scripts/ci/i2pd-ci.sh — dort
+        # auch die Begruendung fuer "--reseed.urls=": die SAM-Bridge
+        # startet in i2pd 2.59.0 hinter dem NetDB-Reseed, der bei
+        # frischem Datadir immer laeuft und bei nicht erreichbaren
+        # Reseed-Servern in langen HTTPS-Timeouts haengt.
+        run: bash scripts/ci/i2pd-ci.sh boot
+
+      - name: Interop — RESULT=OK gegen zwei echte i2pd-Router
+        working-directory: ./packages/shared-i2p
+        # Health-Wait ≤ 90 s (FR-001); das Skript fragt SAM, bis der Router
+        # mit 'HELLO REPLY RESULT=OK' antwortet.
+        # Die Session wird mit Null-Hop-Tunneln angelegt (inbound.length=0 /
+        # outbound.length=0): ohne I2P-Netz wartet i2pd sonst endlos auf
+        # Peers, bevor es SESSION STATUS RESULT=OK sendet
+        # (libi2pd/Destination.h:151, libi2pd_client/SAM.cpp:472-479).
+
+        # Flake-Gegenmassnahme: haengt ein Router im Reseed, kommt der
+        # SAM-Port erst spaeter hoch -> Router neu starten und den
+        # Handshake wiederholen. Der erste Fehlschlag wird nicht
+        # verschluckt; massgeblich ist das Ergebnis des zweiten Versuchs.
+        run: |
+          # Die Router-Logs werden im fehlgeschlagenen Step ausgegeben —
+          # sonst stehen sie nur im nachgelagerten Diagnose-Step und der
+          # eigentliche Fehler ist dort nicht mehr zu sehen.
+          dump_router_logs() {
+            for name in a b; do
+              log="$HOME/i2pd-$name.log"
+              # "Handshake read error" stammt aus den Port-Sonden des
+              # Boot-Skripts und wuerde die eigentliche Diagnose verdecken.
+              echo "=== i2pd-$name.log (SAM/Clients/Destination) ==="
+              grep -E "SAM:|Clients:|Destination:|LeaseSet|Tunnels:" "$log" 2>/dev/null | tail -n 80 || true
+              echo "=== i2pd-$name.log (Session/Tunnel-Parameter) ==="
+              grep -E "Parameters for tunnel set to|SAM: Session create|SESSION STATUS RESULT=" "$log" 2>/dev/null | tail -n 20 || true
+              echo "=== i2pd-$name.log (Ende) ==="
+              grep -v "Handshake read error" "$log" 2>/dev/null | tail -n 20 || true
+            done
+          }
+          if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then
+            echo "::warning::SAM-Handshake fehlgeschlagen — Router neu starten und erneut versuchen"
+            dump_router_logs
+            bash ../../scripts/ci/i2pd-ci.sh restart
+            if ! npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake --ready-timeout 90; then
+              dump_router_logs
+              exit 1
+            fi
+          fi          # Belege aus den Router-Logs — auch im Erfolgsfall ausgeben, damit
+          # der Nachweis (echtes i2pd antwortet mit RESULT=OK) im CI-Log
+          # nachlesbar ist. Die Session wird mit Null-Hop-Tunneln angelegt
+          # (inbound.length=0 / outbound.length=0); sonst braucht i2pd Peers
+          # aus dem I2P-Netz (libi2pd/Destination.h:151) und antwortet nie
+          # (Spec 003: localhost).
+          for name in a b; do
+            log="$HOME/i2pd-$name.log"
+            echo "=== Belege i2pd-$name ==="
+            grep -E "SAM: Session create|Parameters for tunnel set to|Local address|SESSION STATUS RESULT=OK|LeaseSet update at|Creating zero hops|Starting SAM bridge" "$log" 2>/dev/null | tail -n 25 || true
+            # Der Router puffert sein Log — auf die Antwort kurz warten.
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              grep -q "SESSION STATUS RESULT=OK" "$log" 2>/dev/null && break
+              sleep 1
+            done
+            if ! grep -q "SESSION STATUS RESULT=OK" "$log" 2>/dev/null; then
+              echo "::error::Router $name: keine SESSION-STATUS-Antwort mit RESULT=OK im Router-Log"
+              exit 1
+            fi
+            echo "=== Router $name: SESSION STATUS RESULT=OK nachgewiesen ==="
+          done
+          # Wer die SAM-Ports haelt, muss unser eigener Router sein — sonst
+          # antwortet ein Fremdprozess und der Nachweis waere wertlos.
+          echo "=== SAM-Ports mit Besitzer-PID ==="
+          sudo ss -ltnp | grep -E ':(7656|7657)' || true
+
+
+      - name: Interop — msg → ack über zwei Adapter (Mock-Router, localhost)
+        working-directory: ./packages/shared-i2p
+        run: npx tsx ../../scripts/interop-e2e.mjs --mode mock --phase all
+
+      - name: Router-Diagnose
+        if: failure()
+        run: |
+          echo "=== i2pd-a.log ==="
+          tail -n 80 "$HOME/i2pd-a.log" 2>/dev/null || true
+          echo "=== i2pd-b.log ==="
+          tail -n 80 "$HOME/i2pd-b.log" 2>/dev/null || true
+          echo "=== Datadirs ==="
+          sudo ls -ld /var/lib/i2pd /var/lib/i2pd/ct-a /var/lib/i2pd/ct-b 2>/dev/null || true
+          sudo ls -la /var/lib/i2pd/ct-a /var/lib/i2pd/ct-b 2>/dev/null || true
+          echo "=== Router-Prozesse ==="
+          ps -eo user,pid,args | grep -E '[i]2pd --datadir' || true
+          echo "=== SAM-Ports (7656/7657) ==="
+          (ss -ltnp 2>/dev/null || true) | grep -E ':(7656|7657)' || true
+          echo "=== AppArmor ==="
+          sudo cat /etc/apparmor.d/usr.bin.i2pd 2>/dev/null | head -30 || true
+          echo "--- lokaler Override /etc/apparmor.d/local/usr.bin.i2pd ---"
+          sudo cat /etc/apparmor.d/local/usr.bin.i2pd 2>/dev/null || echo "(kein lokaler Override vorhanden)"
+          echo "--- im Kernel geladene Profile ---"
+          sudo cat /sys/kernel/security/apparmor/profiles 2>/dev/null | grep -i i2pd || echo "(kein i2pd-Profil geladen)"
+          echo "--- aa-status ---"
+          sudo aa-status 2>/dev/null | head -20 || echo "(aa-status nicht verfuegbar)"
+          echo "--- network-Regeln in abstractions/base ---"
+          sudo grep -n '^[[:space:]]*network' /etc/apparmor.d/abstractions/base 2>/dev/null || echo "(keine network-Regeln in abstractions/base)"
+          echo "--- AppArmor-Denials (dmesg) ---"
+          sudo dmesg 2>/dev/null | grep -i apparmor | tail -30 || true
+          echo "=== i2pd --version ==="
+          i2pd --version 2>&1 | head -5 || true
+
+  # ═══════════════════════════════════════════════════════════════
   # SECURITY CHECKS
   # ═══════════════════════════════════════════════════════════════
   security:
@@ -228,6 +371,13 @@ jobs:
       - name: Install electron deps
         working-directory: ./electron
         run: npm ci
+
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
 
       - name: Build Electron (Windows)
         working-directory: ./electron
@@ -503,6 +653,13 @@ jobs:
         working-directory: ./app
         run: npm ci && npm run build
 
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
+
       - name: Build Electron
         working-directory: ./electron
         run: npm ci && npm run build && npx electron-builder --linux --x64 --publish never
@@ -537,6 +694,13 @@ jobs:
       - name: Build
         working-directory: ./app
         run: npm ci && npm run build
+
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
 
       - name: Build Electron
         working-directory: ./electron
@@ -575,6 +739,13 @@ jobs:
       - name: Build
         working-directory: ./app
         run: npm ci && npm run build
+
+      # electron/package.json "prebuild" ruft ../packages/shared-i2p run build:dist
+      # auf; dessen tsconfig.dist.json braucht @types/node aus dem eigenen
+      # node_modules — sonst bricht der Electron-Build mit TS2688 ab.
+      - name: Install shared-i2p deps
+        working-directory: ./packages/shared-i2p
+        run: npm ci --no-audit --no-fund
 
       - name: Build Electron
         working-directory: ./electron
@@ -881,7 +1052,7 @@ jobs:
   summary:
     name: CI Summary
     runs-on: ubuntu-latest
-    needs: [detect-changes, test, security, build-windows-pr, build-android, pr-comment]
+    needs: [detect-changes, test, interop-i2p, security, build-windows-pr, build-android, pr-comment]
     if: always()
     steps:
       - name: Generate Summary
@@ -898,6 +1069,7 @@ jobs:
           echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
           echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| Test & Lint | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Interop Proof | ${{ needs.interop-i2p.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Windows PR | ${{ needs.build-windows-pr.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Android Build | ${{ needs.build-android.result }} |" >> $GITHUB_STEP_SUMMARY

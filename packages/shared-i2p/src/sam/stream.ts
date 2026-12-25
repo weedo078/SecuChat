@@ -12,6 +12,7 @@
 
 import type { Bytes, DuplexSocket, RawSocketFactory, StreamConn } from '../adapters/contract.js';
 import { encodeLine, LineParser } from './parser.js';
+import { buildHelloLine } from './hello.js';
 import { SamError, SamProtocolError, expectOk, parseSamLine, isRetryableSamResult } from './types.js';
 
 const DEFAULT_DIAL_TIMEOUT_MS = 30_000;
@@ -23,7 +24,11 @@ export interface StreamFactoryOptions {
 }
 
 export class SamStreamFactory {
-  constructor(private readonly opts: StreamFactoryOptions) {}
+  private readonly opts: StreamFactoryOptions;
+
+  constructor(opts: StreamFactoryOptions) {
+    this.opts = opts;
+  }
 
   /** Opens a fresh stream socket and performs the CONNECT dance. */
   async connect(destB64: string, timeoutMs = this.opts.dialTimeoutMs ?? DEFAULT_DIAL_TIMEOUT_MS): Promise<StreamConn> {
@@ -41,6 +46,26 @@ export class SamStreamFactory {
   }
 }
 
+/**
+ * i2pd verlangt auf JEDEM neuen SAM-Socket zuerst den HELLO-Handshake
+ * (SAMBridge::HandleAccept -> ReceiveHandshake, i2pd 2.59.0): ohne ihn
+ * schliesst der Router den Socket sofort. Ein Stream-Socket ist laut SAM v3
+ * eine eigene TCP-Verbindung — also ein eigener HELLO.
+ */
+async function helloStreamSocket(socket: DuplexSocket, reader: LineReader, timeoutMs: number): Promise<void> {
+  socket.write(encodeLine(buildHelloLine()));
+  const line = await reader.next(timeoutMs);
+  if (line === null) throw new SamProtocolError('stream socket closed before HELLO reply');
+  const reply = parseSamLine(line);
+  if (reply.kind !== 'HELLO REPLY') {
+    throw new SamProtocolError(`expected HELLO REPLY, got: ${reply.kind}`);
+  }
+  const result = reply.kv['RESULT'];
+  if (result !== 'OK') {
+    throw new SamError(result ?? 'NOVERSION', `stream socket HELLO failed: ${result ?? 'no RESULT'}`, reply.kv);
+  }
+}
+
 /** CONNECT dance over an already-open socket (shared by line + tcp-mock paths). */
 export async function connectOverSocket(
   socket: DuplexSocket,
@@ -49,6 +74,7 @@ export async function connectOverSocket(
   timeoutMs: number
 ): Promise<StreamConn> {
   const reader = new LineReader(socket);
+  await helloStreamSocket(socket, reader, timeoutMs);
   socket.write(encodeLine(`STREAM CONNECT ID=${sessionId} DESTINATION=${destB64}`));
   const line = await reader.next(timeoutMs);
   if (line === null) throw new SamProtocolError('stream socket closed before reply');
@@ -63,6 +89,7 @@ export async function acceptOverSocket(
   timeoutMs: number
 ): Promise<StreamConn> {
   const reader = new LineReader(socket);
+  await helloStreamSocket(socket, reader, timeoutMs);
   socket.write(encodeLine(`STREAM ACCEPT ID=${sessionId} SILENT=false`));
   const status = await reader.next(timeoutMs);
   if (status === null) throw new SamProtocolError('stream socket closed before reply');
@@ -276,7 +303,11 @@ export class ContactStreamCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly inFlight = new Map<string, Promise<StreamConn>>();
 
-  constructor(private readonly opts: ContactStreamCacheOptions) {}
+  private readonly opts: ContactStreamCacheOptions;
+
+  constructor(opts: ContactStreamCacheOptions) {
+    this.opts = opts;
+  }
 
   async get(peerB32: string): Promise<StreamConn> {
     const existing = this.entries.get(peerB32);

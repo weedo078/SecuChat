@@ -27,7 +27,7 @@ import { encodeEnvelope, NdjsonFramer } from './framing/ndjson.js';
 import { makeEnvelope, type Envelope } from './framing/envelope.js';
 import { Backoff, createSleep, realtimeTimers, type BackoffOptions, type SleepFn, type TimerHandle, type Timers } from './resilience/backoff.js';
 import { Outbox, type OutboxItem, type OutboxOptions } from './resilience/outbox.js';
-import { RouterOfflineError } from './sam/types.js';
+import { RouterOfflineError, SamError, type SessionStatus } from './sam/types.js';
 
 export const DEFAULT_SESSION_ID = 'securechat';
 export const OFFLINE_POLL_MS = 5000;
@@ -62,6 +62,18 @@ export interface SamClientOptions {
   offlinePollMs?: number;
   /** Signature type id for DEST GENERATE; spec 001 mandates 7. */
   signatureType?: string;
+  /**
+   * Extra I2CP-Optionen fuer SESSION CREATE — unveraendert weitergereicht.
+   *
+   * Spec 003: i2pd beantwortet SESSION CREATE erst, wenn die Destination
+   * "ready" ist (libi2pd_client/SAM.cpp:472-479). IsReady() verlangt ein
+   * LeaseSet UND mindestens einen Outbound-Tunnel (libi2pd/Destination.h:151).
+   * Beides entsteht ohne I2P-Netz nur mit Null-Hop-Tunneln:
+   * `inbound.length=0` / `outbound.length=0` (libi2pd/TunnelPool.cpp:669,
+   * libi2pd/Tunnel.cpp:1024-1040). Nur der Interop-Nachweis nutzt das —
+   * die Apps bleiben bei Real-Tunnels (Default).
+   */
+  sessionOptions?: Record<string, string>;
   onEvent?: (event: SamClientEvent) => void;
   /** Privacy-safe sink; receive only short forms here (Art. III). */
   log?: (level: 'log' | 'warn' | 'error', msg: string) => void;
@@ -75,6 +87,7 @@ export class SamClient {
   private readonly backoff: Backoff;
   private readonly offlinePollMs: number;
   private readonly signatureType: string;
+  private readonly sessionOptions: Record<string, string> | undefined;
   private readonly outbox: Outbox;
   private readonly onEventHandler?: (event: SamClientEvent) => void;
   private readonly log: (level: 'log' | 'warn' | 'error', msg: string) => void;
@@ -109,6 +122,7 @@ export class SamClient {
     this.backoff = new Backoff(opts.backoff);
     this.offlinePollMs = opts.offlinePollMs ?? OFFLINE_POLL_MS;
     this.signatureType = opts.signatureType ?? '7';
+    this.sessionOptions = opts.sessionOptions;
     this.outbox = new Outbox(opts.outbox);
     this.onEventHandler = opts.onEvent;
     this.log = opts.log ?? (() => undefined);
@@ -236,8 +250,19 @@ export class SamClient {
       this.setStatus('reconnecting', err?.message ?? 'control plane lost');
       this.streams?.clear();
       this.acceptActive = false;
-      void this.connectLoop(gen, false);
+      // FR-005: gedeckelter Backoff statt sofortigem Neuversuch. Ohne
+      // Wartezeit dreht der Loop, sobald der Router nicht antwortet — der
+      // CI-Lauf 51829102864 produzierte 100 MB Log voller
+      // "status -> reconnecting" im Millisekunden-Takt.
+      void this.reconnectWithBackoff(gen);
     }
+  }
+
+  private async reconnectWithBackoff(gen: number): Promise<void> {
+    const delay = this.backoff.next();
+    await this.sleep(delay);
+    if (!this.isCurrent(gen)) return;
+    void this.connectLoop(gen, false);
   }
 
   private async establish(): Promise<void> {
@@ -263,10 +288,26 @@ export class SamClient {
     }
     const createOpts: CreateSessionOptions = { id: this.sessionId, destPrivB64: priv };
     if (pub) createOpts.destPubB64 = pub;
-    const status = await this.transport.createSession(createOpts);
-    // Line transports echo the public dest in SESSION STATUS; capacitor
-    // transports need destPubB64 from the app store or a prior destGenerate.
-    pub = status.destB64;
+    // Spec 003: Session-Optionen (z. B. Null-Hop-Tunnel) unveraendert durchreichen.
+    if (this.sessionOptions) createOpts.options = { ...this.sessionOptions };
+    let status: SessionStatus;
+    try {
+      status = await this.transport.createSession(createOpts);
+    } catch (err) {
+      // i2pd meldet DUPLICATED_ID, wenn die Session-ID schon existiert: das
+      // passiert, wenn der erste SESSION CREATE nur die Antwort verpasst hat.
+      // Die Session ist dann bereits aktiv und wird weiterverwendet.
+      if (err instanceof SamError && err.result === 'DUPLICATED_ID') {
+        status = { id: this.sessionId, destB64: pub, kv: {} };
+      } else {
+        throw err;
+      }
+    }
+    // i2pd beantwortet SESSION CREATE mit den PRIVATEN Keys ("SESSION STATUS
+    // ... DESTINATION=<priv>", SAM.cpp:516). Die oeffentliche Destination stammt
+    // aus DEST GENERATE (pub) — der Reply darf sie nicht ueberschreiben, sonst
+    // waere die eigene b32 falsch und der private Key laege im ready-Event.
+    pub = pub || status.destB64;
     this.destPubB64 = pub;
     this.destB32 = await normalizePeerAddress(pub);
 

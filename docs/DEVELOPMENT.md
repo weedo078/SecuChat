@@ -161,6 +161,41 @@ Interop-Nachweis (Spec 003): zwei lokale Router, eine Nachricht, ein Ack als CI-
 
 ---
 
+## Interop-Nachweis (Spec 003)
+
+Automatischer Nachweis, dass zwei Client-Implementierungen des SAM-v3.1-Stacks
+dasselbe Protokoll sprechen — und dass echte Router dem Client mit `RESULT=OK`
+antworten. Lokal und im CI identisch (FR-002).
+
+```bash
+# Lokal, deterministisch (localhost, kein Router nötig)
+cd packages/shared-i2p && npm install
+npx tsx ../../scripts/interop-e2e.mjs --mode mock --phase all
+
+# Gegen zwei echte i2pd-Router (SAM 7656/7657, getrennte Datadir).
+# Wichtig: i2pd bricht bei unbekannten Flags sofort ab — es gibt z. B. KEIN
+# --tunnels.enabled. Und: http.enabled (Webconsole 7070), httpproxy (4444),
+# socksproxy (4447), i2cp (7654) und sam.portudp (7655) binden Ports und
+# kollidieren, wenn zwei Instanzen auf demselben Host laufen.
+i2pd --datadir=/tmp/i2pd-a --sam.enabled=true --sam.address=127.0.0.1 \
+     --sam.port=7656 --sam.portudp=7655 --httpproxy.enabled=false \
+     --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false &
+i2pd --datadir=/tmp/i2pd-b --sam.enabled=true --sam.address=127.0.0.1 \
+     --sam.port=7657 --sam.portudp=7658 --httpproxy.enabled=false \
+     --socksproxy.enabled=false --http.enabled=false --i2cp.enabled=false &
+npx tsx ../../scripts/interop-e2e.mjs --mode real --phase handshake
+
+# Voller Nachweis über einen echten I2P-Tunnel (1–10 min — lokal vorbehalten)
+npx tsx ../../scripts/interop-e2e.mjs --mode real --phase all --timeout 600
+```
+
+Ausgabe: `RESULT=OK` bei Erfolg (Exit-Code 0), sonst `RESULT=FAIL` (Exit-Code 1).
+Im CI läuft das als Job `interop-i2p` in `.github/workflows/unified-ci.yml`.
+
+Manueller Geräte-Test (Android ↔ Windows): `docs/interop-checklist.md`.
+
+---
+
 ## Security Details
 
 - Messages leave the device only PGP-encrypted
