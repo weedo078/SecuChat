@@ -82,6 +82,26 @@ Als Nutzer will ich eine Meldung, die mir sagt, was konkret fehlt — statt eine
 
 ---
 
+### User Story 5 - Die SAM-Verbindung kommt tatsaechlich zustande (Priority: P1)
+
+Als Desktop-Nutzer will ich, dass SecuChat sich nach dem Start wirklich mit dem
+Router verbindet — nicht nur, dass ein Routerprozess laeuft.
+
+**Why this priority**: Ein laufender Router, mit dem die App nicht spricht, ist
+fuer den Nutzer dasselbe wie kein Router. Genau dieser Fall trat auf: Der Sidecar
+startete i2pd korrekt, aber die App baute nie eine SAM-Verbindung auf.
+
+**Independent Test**: Router laeuft, App startet: die App meldet eine SAM-
+Verbindung mit b32-Adresse; im Router-Log erscheinen echte SAM-Sitzungen statt
+nur TCP-Sonden.
+
+**Acceptance Scenarios**:
+
+1. **Given** ein Router lauscht auf 127.0.0.1:7656, **When** SecuChat startet, **Then** meldet die App eine aktive SAM-Verbindung mit b32-Adresse.
+2. **Given** der Electron-Main-Prozess laedt den shared-i2p-Client, **Then** bezieht er den Node-Adapter aus dem Subpath-Export `adapters/node-adapter.js` — der Index `index.js` exportiert ihn bewusst nicht (er bleibt plattformneutral, damit kein `node:net` in den Web-Bundle wandert).
+
+---
+
 ## Requirements
 
 - **FR-001**: Das Windows-Paket enthält den i2pd-Router als ExtraResource: `resources/i2pd/i2pd.exe` plus `resources/i2pd/certificates/`.
@@ -97,6 +117,9 @@ Als Nutzer will ich eine Meldung, die mir sagt, was konkret fehlt — statt eine
 - **FR-011**: Die CI-Anbindung für Windows-Code-Signatur ist vorbereitet (`CSC_LINK`/`CSC_KEY_PASSWORD`), greift aber nur, wenn die Secrets gesetzt sind.
 - **FR-012**: `electron/src/main.ts` implementiert weiterhin **keinen** Wire-Protokoll-Code — der Router liefert nur den SAM-Port (Verfassung Art. II: Protokoll-Parität).
 - **FR-013**: Das lokale Build-Skript `build.ps1` setzt **keine dauerhafte, repo-weite** Defender-Ausnahme mehr, sondern nur eine schmale (nur der Router-Ordner), temporäre (wird im `finally` wieder entfernt) und opt-in (Schalter `-AllowDefenderExclusion`) Exclusion. Der Router-Download läuft über `electron/scripts/fetch-i2pd.mjs`.
+- **FR-014**: Der Electron-Main-Prozess lädt den Node-Adapter aus dem **Subpath-Export** `shared-i2p/adapters/node-adapter.js`, nicht aus `index.js` — der Index exportiert ihn bewusst nicht (plattformneutral, kein `node:net` im Web-Bundle). Fehlt der Adapter, wirft der Ladeweg eine **klare Fehlermeldung** statt `TypeError: createNodeAdapter is not a function`.
+- **FR-015**: Der Typ des geladenen Moduls wird nicht mehr per `as unknown as` weggecastet: die Laufzeit prüft die erwarteten Exporte (`SamClient`, `createLineTransport`, `createNodeAdapter`) und meldet fehlende Funktionen mit Pfad und Build-Hinweis.
+
 
 
 ## Success Criteria
@@ -106,6 +129,8 @@ Als Nutzer will ich eine Meldung, die mir sagt, was konkret fehlt — statt eine
 - **SC-003**: Kein **ausgelieferter** Code (Installer-Skripte, Electron-Code, CI) verändert die Defender-Konfiguration. `build.ps1` darf ausschließlich die schmale, temporäre, opt-in Exclusion nach FR-013 setzen. Die Doku darf den Begriff als Beschreibung des alten Zustands nennen.
 - **SC-004**: Die Router-Integrität ist prüfbar: der Build bricht ab, wenn die SHA512-Summe des Router-Archivs nicht mit `SHA512SUMS` des Upstream-Releases übereinstimmt.
 - **SC-005**: Die bestehende Testsuite (Electron + shared-i2p + App) bleibt grün; neue Unit-Tests decken die Router-Erkennung ab.
+- **SC-006**: Gegen einen laufenden Router steht eine SAM-Verbindung mit b32-Adresse (Live-Handshake nachgewiesen), und im Router-Log erscheinen echte SAM-Sitzungen.
+
 
 ## Out of Scope
 

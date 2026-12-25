@@ -41,9 +41,13 @@
 - [x] T016 [US4] `electron/src/main.ts` — Fehlermeldung mit realem Installationspfad und manueller Prüfanleitung; `setup-i2p`-Skripte als ExtraResource mitliefern, damit der genannte Pfad existiert (FR-009)
 - [x] T017 [US4] `electron/scripts/setup-i2p.ps1` — Java-I2P-Version 2.14.1, Probe auf SAM 7656 statt I2CP 7654, Hinweis "SAM muss im Router aktiviert sein" (FR-010)
 - [x] T018 [P] [US4] `electron/scripts/setup-i2p.sh` — Probe auf SAM 7656 statt I2CP 7654 (FR-010)
+- [x] T022 [US5] `electron/src/i2p/sam-shared.ts` — Node-Adapter aus dem Subpath-Export `adapters/node-adapter.js` laden statt aus `index.js`; Laufzeitprüfung der erwarteten Exporte mit klarer Fehlermeldung (FR-014, FR-015)
+- [x] T023 [US5] Regressionstest `electron/src/i2p/sam-shared.test.ts` — Subpath-Export + SAM-Handshake über echtes TCP mit minimalem SAM-Server
+- [x] T024 [US5] Live-Nachweis gegen den laufenden i2pd (Handshake mit b32-Adresse) — der Router im Protokoll: `SAM-Handshake` statt reiner TCP-Sonden
+
 
 ## Phase 4 — Doku & Nachweis
 
 - [x] T019 [P] `wiki/Build-and-Deploy.md` — Router-Bundling, Installer-Verhalten, Signatur-Workflow, SmartScreen-Hinweis
 - [x] T020 [P] `wiki/I2P-Setup.md` — Desktop-Abschnitt auf gebündelten i2pd-Router aktualisieren
-- [ ] T021 Verifikation: `cd electron && npm run build`, `electron-builder --win`, Installer-Inhalt prüfen (`resources/i2pd`, `resources/scripts`), Testsuite grün (SC-001, SC-004, SC-005)
+- [x] T021 Verifikation: `cd electron && npm run build`, `electron-builder --win`, Installer-Inhalt geprüft (`resources/i2pd` mit `i2pd.exe` + `i2pd.conf` + 25 Zertifikaten, `resources/scripts`), Testsuite grün (181 Tests) (SC-001, SC-004, SC-005)

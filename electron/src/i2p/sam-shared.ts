@@ -46,17 +46,49 @@ import type { createNodeAdapter } from '@secuchat/shared-i2p/adapters/node';
 interface SharedI2pModule {
   SamClient: typeof SamClient;
   createLineTransport: typeof createLineTransport;
+}
+
+/**
+ * Node-Adapter — ein eigenes Modul.
+ *
+ * Der Index (index.js) ist bewusst plattformneutral: er exportiert den
+ * Node-Adapter NICHT, weil er sonst node:net in den Web-/PWA-Bundle zöge.
+ * Fuer den Electron-Main-Prozess ist der Adapter aber zwingend noetig — er
+ * liefert den TCP-Socket fuer den SAM-Handshake.
+ *
+ * Vorher stand createNodeAdapter im SharedI2pModule-Interface (der Typ kam
+ * aus einem type-only Import des Subpfads) und wurde zur Laufzeit aus
+ * index.js gelesen. Der TypeScript-Typ taeuschte, weil das Modul per
+ * `as unknown as` gecastet wurde: zur Laufzeit war der Wert undefined,
+ * der SAM-Handshake lief nie an — die App meldete dauerhaft 'kein Router',
+ * obwohl der Router bereit lauschte.
+ */
+interface SharedI2pNodeModule {
   createNodeAdapter: typeof createNodeAdapter;
 }
 
 let sharedModule: Promise<SharedI2pModule> | null = null;
+let sharedNodeModule: Promise<SharedI2pNodeModule> | null = null;
 
-function sharedDistEntry(): string {
+/** Basisordner des shared-i2p (gepackt: resources/shared-i2p). */
+function sharedDistBase(): string {
   if (app.isPackaged) {
-    return join(process.resourcesPath, 'shared-i2p', 'index.js');
+    return join(process.resourcesPath, 'shared-i2p');
   }
   // Dev: electron/dist/i2p/sam-shared.js → Repo-Root/packages/shared-i2p/dist
-  return join(__dirname, '..', '..', '..', 'packages', 'shared-i2p', 'dist', 'index.js');
+  return join(__dirname, '..', '..', '..', 'packages', 'shared-i2p', 'dist');
+}
+
+function sharedDistEntry(): string {
+  return join(sharedDistBase(), 'index.js');
+}
+
+/**
+ * Pfad zum Node-Adapter (Subpath-Export `adapters/node-adapter.js`).
+ * Exportiert fuer den Regressionstest.
+ */
+export function sharedNodeAdapterEntry(): string {
+  return join(sharedDistBase(), 'adapters', 'node-adapter.js');
 }
 
 async function loadSharedModule(): Promise<SharedI2pModule> {
@@ -75,6 +107,28 @@ async function loadSharedModule(): Promise<SharedI2pModule> {
     })();
   }
   return sharedModule;
+}
+
+/**
+ * Laedt den Node-Adapter aus dem Subpath-Export. Fehlt er, gibt es einen
+ * klaren Fehler statt 'createNodeAdapter is not a function'.
+ */
+async function loadSharedNodeModule(): Promise<SharedI2pNodeModule> {
+  if (!sharedNodeModule) {
+    sharedNodeModule = (async () => {
+      const entry = sharedNodeAdapterEntry();
+      const mod = (await import(pathToFileURL(entry).href)) as unknown as SharedI2pNodeModule;
+      if (typeof mod.createNodeAdapter !== 'function') {
+        throw new Error(
+          'shared-i2p Node-Adapter fehlt: ' +
+            entry +
+            ' — bitte "npm run build:dist" in packages/shared-i2p ausfuehren.',
+        );
+      }
+      return mod;
+    })();
+  }
+  return sharedNodeModule;
 }
 
 // ─── Konstanten ──────────────────────────────────────────────────────────────
@@ -189,11 +243,12 @@ export class SamSharedPlugin {
     }
 
     const mod = await loadSharedModule();
+    const nodeMod = await loadSharedNodeModule();
     const identityPrivB64 = await this.loadIdentity();
 
     const client = new mod.SamClient({
       transport: mod.createLineTransport({
-        socketFactory: mod.createNodeAdapter({ host, port }),
+        socketFactory: nodeMod.createNodeAdapter({ host, port }),
       }),
       sessionId: nickname,
       destPrivB64: identityPrivB64 ?? undefined,
