@@ -242,7 +242,7 @@ class I2PService {
 
   /**
    * shared-i2p (T022, aktiv): geteilter SamClient über
-n   *   - Capacitor-Adapter (Android, natives „SAM“-Plugin), oder
+   *   - Capacitor-Adapter (Android, natives „SAM“-Plugin), oder
    *   - sam-proxy WS-Adapter (Browser/PWA).
    *
    * Der Client kapselt HELLO/SESSION/DEST/Backoff/Outbox/Acks — App-seitig
@@ -1124,7 +1124,7 @@ n   *   - Capacitor-Adapter (Android, natives „SAM“-Plugin), oder
 
   /**
    * Poll i2pd web console to check if inbound tunnels are established
-n   * This indicates the LeaseSet is published and we're reachable
+   * This indicates the LeaseSet is published and we're reachable
    */
   private startTunnelCheck(): void {
     // Stop any existing check
