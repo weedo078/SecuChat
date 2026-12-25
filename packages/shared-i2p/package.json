@@ -16,7 +16,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:dist": "tsc -p tsconfig.dist.json"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
