@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
-  Sun,
   Bell,
   Shield,
   Download,
@@ -75,30 +74,6 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
 
         <div className="flex-1 min-h-0 overflow-y-auto -mx-6 px-6">
           <div className="space-y-6">
-            {/* Appearance */}
-            <section>
-              <h3 className="text-sm font-medium text-muted-foreground mb-3 flex items-center gap-2">
-                <Sun className="h-4 w-4" />
-                {t('settings.appearance')}
-              </h3>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 rounded-lg border border-border">
-                  <div>
-                    <p className="font-medium">{t('settings.darkTheme')}</p>
-                    <p className="text-sm text-muted-foreground">{t('settings.darkThemeDesc')}</p>
-                  </div>
-                  <Switch
-                    checked={settings.theme === 'dark'}
-                    onCheckedChange={(checked) =>
-                      updateSettings({ theme: checked ? 'dark' : 'light' })
-                    }
-                  />
-                </div>
-              </div>
-            </section>
-
-            <Separator />
-
             {/* Language */}
             <section>
               <h3 className="text-sm font-medium text-muted-foreground mb-3 flex items-center gap-2">
@@ -204,10 +179,10 @@ export function Settings({ isOpen, onClose }: SettingsProps) {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="1">1 Min</SelectItem>
-                        <SelectItem value="5">5 Min</SelectItem>
-                        <SelectItem value="10">10 Min</SelectItem>
-                        <SelectItem value="30">30 Min</SelectItem>
+                        <SelectItem value="1">{t('settings.minutesShort', { count: 1 })}</SelectItem>
+                        <SelectItem value="5">{t('settings.minutesShort', { count: 5 })}</SelectItem>
+                        <SelectItem value="10">{t('settings.minutesShort', { count: 10 })}</SelectItem>
+                        <SelectItem value="30">{t('settings.minutesShort', { count: 30 })}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -393,8 +368,8 @@ function BackupDialog({ isOpen, onClose }: { isOpen: boolean; onClose: () => voi
               </p>
             </div>
             <div className="text-left bg-muted p-4 rounded-lg space-y-2 text-sm">
-              <p><strong>1. Backup_*.secuchat</strong> - Ihre verschlüsselten Daten</p>
-              <p><strong>2. BackupKey_*.secuchat</strong> - Der Entschlüsselungsschlüssel</p>
+              <p><strong>1. Backup_*.secuchat</strong> - {t('backup.backupFileDesc')}</p>
+              <p><strong>2. BackupKey_*.secuchat</strong> - {t('backup.keyFileDesc')}</p>
             </div>
             <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg">
               <p className="text-amber-800 text-sm font-medium">
@@ -415,8 +390,8 @@ function BackupDialog({ isOpen, onClose }: { isOpen: boolean; onClose: () => voi
                 {t('backup.twoFilesCreated')}
               </p>
               <ul className="text-destructive/80 text-xs mt-1 list-disc list-inside">
-                <li><strong>Backup_*.secuchat</strong> - Ihre verschlüsselten Daten</li>
-                <li><strong>BackupKey_*.secuchat</strong> - Der private Schlüssel zum Entschlüsseln</li>
+                <li><strong>Backup_*.secuchat</strong> - {t('backup.backupFileDesc')}</li>
+                <li><strong>BackupKey_*.secuchat</strong> - {t('backup.keyFileDesc')}</li>
               </ul>
               <p className="text-destructive/80 text-xs mt-2 font-medium">
                 {t('backup.keepKeyFileSafe')}

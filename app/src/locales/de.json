@@ -27,9 +27,12 @@
     "import": "Importieren",
     "imported": "Importiert!",
     "name": "Name",
-    "passphrase": "Passphrase"
+    "passphrase": "Passphrase",
+    "stop": "Stoppen",
+    "refreshing": "Aktualisiere...",
+    "releaseToRefresh": "Zum Aktualisieren loslassen",
+    "pullToRefresh": "Zum Aktualisieren ziehen"
   },
-
   "header": {
     "openMenu": "Menü öffnen",
     "openUserMenu": "Benutzermenü öffnen",
@@ -42,9 +45,10 @@
     "encryptionStatus": "Verschlüsselungsstatus: {{status}}",
     "unlock": "Entsperren",
     "lock": "Sperren",
-    "logout": "Abmelden"
+    "logout": "Abmelden",
+    "logoutConfirmTitle": "Abmelden?",
+    "logoutConfirmDescription": "Dieses Gerät löscht das Profil und alle lokal gespeicherten Daten. Schlüssel und Nachrichten sind danach nicht wiederherstellbar."
   },
-
   "sidebar": {
     "chats": "Chats",
     "newChat": "Neuer Chat",
@@ -62,9 +66,8 @@
     "unreadMessages": "{{count}} ungelesene Nachrichten",
     "myAvatar": "Mein Avatar: {{name}}"
   },
-
   "chat": {
-    "welcome": "Willkommen bei SecureChat",
+    "welcome": "Willkommen bei SecuChat",
     "welcomeDescription": "Wählen Sie einen Chat aus der Liste oder fügen Sie neue Kontakte hinzu, um mit Ende-zu-Ende-verschlüsselter Kommunikation zu beginnen.",
     "pgpActive": "PGP-Verschlüsselung aktiv",
     "i2pConnected": "I2P verbunden",
@@ -115,9 +118,11 @@
     "unknownError": "Unbekannter Fehler",
     "messageHistory": "Nachrichtenverlauf",
     "chatList": "Chat-Liste",
-    "preview": "Vorschau"
+    "preview": "Vorschau",
+    "imageViewer": "Bildansicht",
+    "decrypting": "Nachrichten werden entschlüsselt",
+    "messageStatus": "Status: {{status}}"
   },
-
   "status": {
     "sending": "Wird gesendet",
     "sent": "Gesendet",
@@ -125,14 +130,12 @@
     "read": "Gelesen",
     "failed": "Fehlgeschlagen"
   },
-
   "onboarding": {
-    "welcomeTitle": "Willkommen bei SecureChat",
+    "welcomeTitle": "Willkommen bei SecuChat",
     "welcomeSubtitle": "Einrichtung Ihrer sicheren Messaging-App",
     "start": "Start",
     "stepOf": "Schritt {{step}} von {{total}}",
     "done": "Fertig",
-
     "step1Title": "Profil erstellen",
     "step1Subtitle": "Wie sollen andere Sie sehen?",
     "yourName": "Ihr Name",
@@ -142,7 +145,6 @@
     "deviceNameHelp": "Hilft Ihnen, Ihre Geräte zu unterscheiden",
     "loadBackup": "Vorhandenes Backup laden",
     "loadBackupHelp": "Haben Sie bereits ein Backup? Stellen Sie Ihr Profil wieder her.",
-
     "step2Title": "Passphrase festlegen",
     "step2Subtitle": "Schützt Ihre privaten Schlüssel",
     "passphrasePlaceholder": "Starke Passphrase eingeben",
@@ -151,7 +153,6 @@
     "passphraseImportant": "Wichtig!",
     "passphraseWarning": "Diese Passphrase kann nicht zurückgesetzt werden. Bewahren Sie sie sicher auf!",
     "passphraseMismatch": "Passphrases stimmen nicht überein",
-
     "step3Title": "Schlüssel generieren",
     "step3Subtitle": "Ihre verschlüsselte Identität",
     "generatingKeys": "Es werden PGP- und I2P-Schlüssel generiert...",
@@ -161,7 +162,6 @@
     "fingerprint": "Fingerabdruck",
     "generationError": "Fehler bei der Generierung",
     "generate": "Generieren",
-
     "step4Title": "I2P-Netzwerk",
     "step4Subtitle": "Java I2P ist erforderlich",
     "iosNotSupported": "iOS nicht unterstützt",
@@ -184,7 +184,6 @@
     "i2pdBrowserTimeout": "Verbindungstimeout nach {{timeout}}s. Bitte überprüfen Sie:\n1. Läuft i2pd?\n2. Ist der SAM-Proxy auf Port 7657 erreichbar?\n3. Firewall-Einstellungen prüfen",
     "javaI2pAndroidTimeout": "Verbindungstimeout nach {{timeout}}s. Bitte überprüfen Sie:\n1. Läuft Java I2P auf dem Gerät und ist der I2CP-Haken unter Einstellungen → Erweitert aktiviert?\n2. Ist SAM via I2CP auf Port 7656 erreichbar?\n3. Firewall-Einstellungen prüfen",
     "javaI2pTestError": "Fehler beim Verbindungstest. Bitte überprüfen Sie die Java-I2P-Konfiguration (I2CP-Haken unter Einstellungen → Erweitert).",
-
     "step5Title": "Backup & Geräte",
     "step5Subtitle": "Speichern Sie Ihre Schlüssel",
     "backupImportant": "Wichtig!",
@@ -196,7 +195,6 @@
     "finish": "Fertigstellen",
     "saveError": "Fehler beim Speichern: {{error}}",
     "unknownError": "Unbekannter Fehler",
-
     "addDevice": "Gerät hinzufügen",
     "connectExistingAccount": "Verbinden Sie dieses Gerät mit Ihrem bestehenden Account",
     "scanQr": "QR-Code scannen",
@@ -206,7 +204,6 @@
     "comingSoon": "Diese Funktion wird in Kürze verfügbar sein.",
     "manualImportDescription": "Fügen Sie Ihre Backup-Datei ein oder geben Sie Ihre Schlüssel manuell ein.",
     "contactImported": "Kontakt erfolgreich importiert!",
-
     "restoreTitle": "Backup wiederherstellen",
     "restoreSubtitle": "Stellen Sie Ihr Profil aus einer Backup-Datei wieder her",
     "twoFilesRequired": "Zwei Dateien erforderlich",
@@ -227,7 +224,6 @@
     "invalidBackup": "Ungültige Backup-Datei",
     "fileReadError": "Datei konnte nicht gelesen werden",
     "restoreFailed": "Wiederherstellung fehlgeschlagen",
-
     "invalidFormat": "Ungültiges Format: version, metadata, keys und network erforderlich",
     "unsupportedVersion": "Nicht unterstützte Version: {{version}}",
     "invalidMetadata": "Ungültige metadata: timestamp, username und deviceId erforderlich",
@@ -236,24 +232,19 @@
     "invalidJson": "Ungültiges JSON-Format. Bitte überprüfen Sie die Eingabe.",
     "importError": "Fehler beim Import. Überprüfen Sie Ihre Backup-Datei."
   },
-
   "settings": {
     "title": "Einstellungen",
     "description": "Konfigurieren Sie Ihre App-Einstellungen und Sicherheitsoptionen.",
-
     "appearance": "Erscheinungsbild",
     "darkTheme": "Dunkles Theme",
     "darkThemeDesc": "Dunkles Erscheinungsbild verwenden",
-
     "language": "Sprache",
     "languageDesc": "App-Sprache auswählen",
-
     "notifications": "Benachrichtigungen",
     "enableNotifications": "Benachrichtigungen aktivieren",
     "enableNotificationsDesc": "Push-Benachrichtigungen erhalten",
     "sound": "Ton",
     "soundDesc": "Ton bei neuen Nachrichten",
-
     "security": "Sicherheit",
     "autoLock": "Automatische Sperre",
     "autoLockDesc": "App nach Inaktivität sperren",
@@ -264,23 +255,20 @@
     "duressPin": "Duress PIN",
     "duressPinConfigured": "Konfiguriert",
     "duressPinNotConfigured": "Nicht konfiguriert",
-
     "i2pNetwork": "I2P Netzwerk",
     "i2pConnection": "I2P-Verbindung",
     "samEnabled": "SAM-Modus aktiviert",
     "browserNative": "Browser-nativer Modus",
-
     "backupRestore": "Backup & Wiederherstellung",
     "createBackup": "Backup erstellen",
     "createBackupDesc": "Verschlüsseltes Backup exportieren",
     "restore": "Wiederherstellen",
     "restoreDesc": "Backup importieren",
-
     "dangerZone": "Gefahrenzone",
     "deleteAllData": "Alle Daten löschen",
-    "deleteAllDataDesc": "Alle Chats und Kontakte löschen"
+    "deleteAllDataDesc": "Alle Chats und Kontakte löschen",
+    "minutesShort": "Min"
   },
-
   "backup": {
     "title": "Backup erstellen",
     "description": "Erstellen Sie ein vollständiges, verschlüsseltes Backup aller Daten.",
@@ -300,7 +288,6 @@
     "createTwoFiles": "Backup erstellen (2 Dateien)",
     "backupFailed": "Backup fehlgeschlagen",
     "backupAndKeyDownloaded": "Backup und Schlüssel wurden heruntergeladen!",
-
     "restoreTitle": "Backup wiederherstellen",
     "restoreDescription": "Sie benötigen sowohl die Backup-Datei als auch die BackupKey-Datei.",
     "selectBackupFile": "Backup-Datei auswählen",
@@ -316,7 +303,6 @@
     "fileReadError": "Datei konnte nicht gelesen werden",
     "restoreFailed": "Wiederherstellung fehlgeschlagen"
   },
-
   "deleteData": {
     "title": "Alle Daten löschen?",
     "description": "Diese Aktion kann nicht rückgängig gemacht werden. Alle Ihre Chats, Kontakte und Schlüssel werden dauerhaft gelöscht.",
@@ -324,7 +310,6 @@
     "confirmWord": "LÖSCHEN",
     "allDataDeleted": "Alle Daten wurden gelöscht"
   },
-
   "duressPin": {
     "title": "Duress PIN",
     "description": "Eine Duress PIN löscht alle Daten, wenn sie eingegeben wird. Nützlich in Notsituationen.",
@@ -335,7 +320,6 @@
     "pinTooShort": "PIN muss mindestens 4 Zeichen haben",
     "pinMismatch": "PINs stimmen nicht überein"
   },
-
   "i2pConfig": {
     "title": "I2P-Netzwerkkonfiguration",
     "description": "Konfigurieren Sie die Verbindung zu Ihrem I2P-Router.",
@@ -354,7 +338,6 @@
     "configSaved": "I2P-Konfiguration erfolgreich gespeichert",
     "configError": "Fehler beim Anwenden der I2P-Konfiguration"
   },
-
   "unlock": {
     "title": "App entsperren",
     "description": "Geben Sie Ihre Passphrase ein, um auf Ihre Nachrichten zuzugreifen.",
@@ -363,7 +346,6 @@
     "unlock": "Entsperren",
     "wrongPassphrase": "Falsche Passphrase"
   },
-
   "lock": {
     "fullscreen": {
       "title": "SecuChat gesperrt",
@@ -372,7 +354,6 @@
     },
     "quickLock": "App sperren"
   },
-
   "contacts": {
     "title": "Kontakte verwalten",
     "description": "Verwalten Sie Ihre Kontakte und deren Verschlüsselungsschlüssel.",
@@ -395,7 +376,6 @@
       "deleteButton": "Kontakt löschen"
     }
   },
-
   "addContact": {
     "title": "Kontakt hinzufügen",
     "description": "Kontakt über .secuchat Datei oder manuell hinzufügen.",
@@ -444,7 +424,6 @@
     "openSettings": "Einstellungen öffnen",
     "permissionDeniedError": "Berechtigung verweigert: {{message}}"
   },
-
   "verification": {
     "title": "Kontaktverifikation",
     "description": "Verifiziere {{name}} durch Vergleich der Sicherheitsphrase",
@@ -460,7 +439,6 @@
     "safetyPhraseCopied": "Sicherheitsphrase kopiert",
     "securityQrCode": "Sicherheits-QR-Code"
   },
-
   "anonymity": {
     "anonymous": "Anonym",
     "anonymousDesc": "IP durch I2P verborgen",
@@ -469,7 +447,6 @@
     "notAnonymous": "Nicht anonym",
     "notAnonymousDesc": "IP-Adresse sichtbar"
   },
-
   "fileTransfer": {
     "receiveFile": "Datei empfangen",
     "receiveFileConfirm": "Möchtest du diese Datei empfangen?",
@@ -479,7 +456,6 @@
     "receiving": "Empfangen",
     "dropFileHere": "Datei hier ablegen"
   },
-
   "voice": {
     "cancelRecording": "Aufnahme abbrechen",
     "stopRecording": "Aufnahme stoppen",
@@ -487,7 +463,6 @@
     "pause": "Pause",
     "play": "Abspielen"
   },
-
   "group": {
     "createGroup": "Neue Gruppe erstellen",
     "selectNameAndMembers": "Wähle einen Namen und Mitglieder (max. 10)",
@@ -505,7 +480,6 @@
     "you": "(Du)",
     "leaveGroup": "Gruppe verlassen"
   },
-
   "update": {
     "checking": "Suche nach Updates...",
     "available": "Update verfügbar",
@@ -516,18 +490,15 @@
     "restartNow": "Jetzt neu starten",
     "error": "Update-Fehler"
   },
-
   "errorBoundary": {
     "title": "Etwas ist schiefgelaufen",
     "description": "Ein unerwarteter Fehler ist aufgetreten. Bitte versuchen Sie es erneut."
   },
-
   "deviceQr": {
-    "connectDevice": "SecureChat Gerät verbinden",
+    "connectDevice": "SecuChat Gerät verbinden",
     "scanToAdd": "Scanne diesen QR-Code, um {{name}} auf einem neuen Gerät hinzuzufügen.",
     "qrValidFor": "Dieser QR-Code ist 5 Minuten gültig."
   },
-
   "deviceScanner": {
     "cameraRequired": "Kamera-Zugriff erforderlich",
     "startCamera": "Kamera starten",
@@ -538,12 +509,42 @@
     "importBackupNote": "Bitte importieren Sie Ihre Backup-Datei, um dieses Gerät zu verbinden. Der QR-Code enthält nur die Identifikation.",
     "deviceConnected": "Gerät erfolgreich verbunden!"
   },
-
   "i2pAppInstall": {
     "title": "Java-I2P-Router erforderlich",
     "description": "SecuChat braucht den Java-I2P-Router für anonyme Kommunikation. Bitte installiere die App aus dem Google Play Store und konfiguriere sie: I2CP-Haken unter Einstellungen → Erweitert, Bandbreite/Netzwerk auf Maximum mit UPnP und Boot-Aktivierung.",
     "installButton": "Java I2P im Play Store öffnen",
     "retryButton": "Erneut prüfen",
     "steps": "Schritt 1: Installiere Java I2P aus dem Google Play Store und öffne die App\nSchritt 2: Beim ersten Start: einmalig die Sprache festlegen (z. B. Deutsch)\nSchritt 3: Gehe in Einstellungen → Erweitert und aktiviere den I2CP-Haken\nSchritt 4: Gehe in Einstellungen → Bandbreite und Netzwerk und aktiviere 'Bei Booten aktivieren'\nSchritt 5: Stelle die Up- und Download-Bandbreite auf Maximum\nSchritt 6: Aktiviere UPnP\nSchritt 7: Starte Java I2P (lange drücken zum Starten) und kehre zu SecuChat zurück; tippe 'Erneut prüfen'"
+  },
+  "mobileNav": {
+    "navigation": "Navigation",
+    "chats": "Chats",
+    "contacts": "Kontakte"
+  },
+  "notifications": {
+    "requestingPermission": "Frage nach Benachrichtigungsberechtigung...",
+    "permissionDenied": "Benachrichtigungen wurden abgelehnt",
+    "enabled": "Benachrichtigungen aktiviert",
+    "disabled": "Benachrichtigungen deaktiviert",
+    "saveError": "Einstellung konnte nicht gespeichert werden",
+    "openSettingsError": "Systemeinstellungen konnten nicht geöffnet werden",
+    "permissionGranted": "Berechtigung erteilt",
+    "notSupported": "Auf diesem Gerät nicht unterstützt",
+    "permissionDefault": "Berechtigung nicht gesetzt",
+    "openSettings": "Systemeinstellungen öffnen",
+    "enable": "Benachrichtigungen aktivieren",
+    "enableDesc": "Nachrichten auf diesem Gerät anzeigen",
+    "advanced": "Erweiterte Einstellungen",
+    "sound": "Ton",
+    "soundDesc": "Ton bei neuen Nachrichten abspielen",
+    "vibration": "Vibration",
+    "vibrationDesc": "Bei neuen Nachrichten vibrieren",
+    "showPreview": "Vorschau anzeigen",
+    "showPreviewDesc": "Inhalt der Nachricht in der Benachrichtigung anzeigen",
+    "priority": "Priorität",
+    "priorityDesc": "Wie wichtig Benachrichtigungen sind",
+    "priorityHigh": "Hoch",
+    "priorityNormal": "Normal",
+    "priorityLow": "Niedrig"
   }
 }

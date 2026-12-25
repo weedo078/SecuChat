@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /**
@@ -7,8 +8,10 @@ import { Skeleton } from '@/components/ui/skeleton';
  * Wird in ChatView gerendert wenn `decrypting && messages.length === 0`.
  */
 export function MessageSkeleton() {
+  const { t } = useTranslation();
+
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-4" role="status" aria-label="Nachrichten werden entschlüsselt">
+    <div className="flex-1 overflow-y-auto p-4 space-y-4" role="status" aria-label={t('chat.decrypting')}>
       <div className="flex justify-start">
         <Skeleton className="h-12 w-3/4" />
       </div>

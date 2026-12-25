@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Camera, X, AlertCircle, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -12,6 +13,7 @@ interface DeviceScannerProps {
 }
 
 export function DeviceScanner({ onDevicePaired }: DeviceScannerProps) {
+  const { t } = useTranslation();
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -140,7 +142,7 @@ export function DeviceScanner({ onDevicePaired }: DeviceScannerProps) {
         <div className="w-16 h-16 rounded-full bg-teal-400/10 flex items-center justify-center mx-auto mb-4">
           <Check className="h-8 w-8 text-teal-400" />
         </div>
-        <p className="font-medium">Gerät erfolgreich verbunden!</p>
+        <p className="font-medium">{t('deviceScanner.deviceConnected')}</p>
       </div>
     );
   }
@@ -175,7 +177,7 @@ export function DeviceScanner({ onDevicePaired }: DeviceScannerProps) {
       ) : (
         <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
           <Camera className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-          <p className="text-muted-foreground mb-4">Kamera-Zugriff erforderlich</p>
+          <p className="text-muted-foreground mb-4">{t('deviceScanner.cameraRequired')}</p>
           <Button onClick={handleStartClick}>
             Kamera starten
           </Button>
